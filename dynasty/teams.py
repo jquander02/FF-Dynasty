@@ -85,7 +85,7 @@ def build(store: Store) -> list[dict]:
 
     out = []
     for rid, plist in rosters.items():
-        now, nxt, later = [], [], []
+        now, nxt, later, hurt = [], [], [], []
         bands = defaultdict(float)
         for pid, slot in plist:
             p = proj.get(pid)
@@ -97,11 +97,20 @@ def build(store: Store) -> list[dict]:
             # or two; IR and other long absences most of it, though many come back)
             st = inj.get(pid)
             share = LONG_SHARE if (slot == "reserve" or st in LONG_STATUSES) else OUT_SHARE if st == "Out" else 1.0
-            if share > 0 and p["ppg_ros"] is not None:
-                now.append((pid, p["position"], p["ppg_ros"] * share))
+            if p["ppg_ros"] is not None:
+                if share >= 1.0:
+                    now.append((pid, p["position"], p["ppg_ros"]))
+                elif share > 0:
+                    hurt.append(((pid, p["position"], p["ppg_ros"]), share))
             nxt.append((pid, p["position"], p["ppg_y1"]))
             later.append((pid, p["position"], p["ppg_y2"]))
+        # an injured player either plays (at full strength) or doesn't: the expected lineup is the
+        # healthy one plus each injured player's chance of playing times what he'd add to it
         s_now, starters_now = best_lineup(now, roster_positions)
+        base_now = s_now
+        for entry, share in hurt:
+            with_him, _ = best_lineup(now + [entry], roster_positions)
+            s_now += share * (with_him - base_now)
         s_next, _ = best_lineup(nxt, roster_positions)
         s_later, _ = best_lineup(later, roster_positions)
         out.append({

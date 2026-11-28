@@ -128,6 +128,37 @@ class TradeMathTest(unittest.TestCase):
         self.assertFalse(owners._verdict(nets, owners.FAIR)["even"])
         self.assertTrue(owners._verdict(nets, owners.FAIR_EST)["even"])
 
+    def test_signed_package(self):
+        from dynasty import owners
+        self.assertAlmostEqual(owners._signed_package([1000.0, -200.0], 1.3), 800.0)
+
+
+class SecondAuditTest(unittest.TestCase):
+    def test_shift_to_next_season(self):
+        proj = {"vet": {"ppg_ros": 10.0, "ppg_y1": 12.0, "ppg_y2": 11.0, "ppg_y3": 10.0},
+                "rook": {"ppg_ros": 8.0, "ppg_y1": 10.0, "ppg_y2": 11.0, "ppg_y3": 11.5}}
+        out = model.shift_to_next_season(proj, {"rook"})
+        self.assertEqual((out["vet"]["ppg_ros"], out["vet"]["ppg_y1"], out["vet"]["ppg_y2"]), (12.0, 11.0, 10.0))
+        self.assertAlmostEqual(out["vet"]["ppg_y3"], 10.0 * 10.0 / 11.0)
+        self.assertEqual(out["rook"], proj["rook"])
+
+    def test_bracket_seeds(self):
+        fd, path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        s = Store(path)
+        try:
+            s.upsert("bracket", [
+                {"league_id": "L", "bracket": "winners", "round": 1, "matchup": 1, "t1": 5, "t2": 9, "place": None},
+                {"league_id": "L", "bracket": "winners", "round": 1, "matchup": 2, "t1": 7, "t2": 3, "place": None},
+                {"league_id": "L", "bracket": "winners", "round": 2, "matchup": 3, "t1": 1, "t2": None, "place": None},
+                {"league_id": "L", "bracket": "winners", "round": 2, "matchup": 4, "t1": 2, "t2": None, "place": None}])
+            s.commit()
+            teams = {r: {"wins": w, "pf": 0} for r, w in {1: 11, 2: 10, 5: 9, 7: 8, 3: 7, 9: 6}.items()}
+            self.assertEqual(picks.bracket_seeds(s, "L", 6, teams), [1, 2, 5, 7, 3, 9])
+        finally:
+            s.close()
+            os.remove(path)
+
 
 if __name__ == "__main__":
     unittest.main()

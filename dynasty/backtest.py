@@ -555,7 +555,14 @@ def _parse_set(items: list[str], cfg: ModelConfig) -> ModelConfig:
         if isinstance(cur, bool):
             upd[k] = v.strip().lower() in ("1", "true", "yes", "on")
         else:
-            upd[k] = tuple(float(x) for x in v.split(",")) if isinstance(cur, tuple) else type(cur)(v)
+            if isinstance(cur, tuple):
+                parts = [x for x in v.split(",") if x]
+                try:
+                    upd[k] = tuple(float(x) for x in parts)
+                except ValueError:
+                    upd[k] = tuple(parts)
+            else:
+                upd[k] = type(cur)(v)
     return replace(cfg, **upd)
 
 

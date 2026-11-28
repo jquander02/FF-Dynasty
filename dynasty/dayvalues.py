@@ -73,7 +73,8 @@ def model_values(b: dict, season: int, weeks: int, cfg=None) -> dict:
     if weeks == 0:
         # base projections before a season run through the last finished season: shift so the
         # first horizon is the coming season, as the live model sees it in the offseason
-        proj = {g: dict(v, ppg_ros=v["ppg_y1"], ppg_y1=v["ppg_y2"], ppg_y2=v["ppg_y3"]) for g, v in proj.items()}
+        rookies = {p["gsis_id"] for p in d.b["picks"] if p["year"] >= season}
+        proj = model.shift_to_next_season(proj, rookies)
     repl, _ = model.replacement_levels({g: (v["position"], v["ppg_y1"]) for g, v in proj.items()},
                                        LINEUP, cfg.teams, cfg.replacement_depth)
     left = max(0, cfg.season_games - weeks)

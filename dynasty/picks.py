@@ -130,7 +130,8 @@ def playoff_places(seeds: list, mean: dict, sd: float, rng: random.Random, score
 def simulate_season(teams: dict, schedule: dict, weeks: list[int], sd: float, playoff_teams: int,
                     sims: int = SIMS, seed: int = 7, rule: str = "reverse_standings",
                     fixed: dict | None = None, scores: dict | None = None,
-                    playoff_weeks: list | None = None, decided: dict | None = None) -> dict:
+                    playoff_weeks: list | None = None, decided: dict | None = None,
+                    seeds: list | None = None) -> dict:
     """teams: rid -> {wins, ties, pf, mean}. schedule: week -> [(a, b), ...].
     rule: 'reverse_standings' (worst record picks 1st) or 'playoff_finish' (non-playoff teams by
     reverse record, then playoff teams by finish, champion last).
@@ -139,11 +140,13 @@ def simulate_season(teams: dict, schedule: dict, weeks: list[int], sd: float, pl
     simulation (dynasty/playersim.py); used for those weeks and the playoff rounds (playoff_weeks).
     playoff_weeks: the week of each playoff round (round r = playoff_week_start + r).
     decided: playoff games already played (see playoff_places).
+    seeds: the actual playoff seeds once Sleeper has set the bracket (ties broken its way).
     Returns rid -> {slots (draft slot counts), playoffs, titles, wins (total over sims)}."""
     rng = random.Random(seed)
     rids = list(teams)
     n = len(rids)
-    out = {rid: {"slots": [0] * (n + 1), "playoffs": 0, "titles": 0, "wins": 0.0} for rid in rids}
+    out = {rid: {"slots": [0] * (n + 1), "playoffs": 0, "titles": 0, "byes": 0, "wins": 0.0} for rid in rids}
+    byes = {6: 2}.get(playoff_teams, 0)     # first-round byes (6-team bracket: seeds 1 and 2)
     if scores:
         sims = min(len(next(iter(wk.values()))) for wk in scores.values() if wk) if any(scores.values()) else sims
     for it in range(sims):
@@ -173,6 +176,8 @@ def simulate_season(teams: dict, schedule: dict, weeks: list[int], sd: float, pl
                 elif sb > sa:
                     wins[b] += 1
         standing = sorted(rids, key=lambda r: (wins[r], pf[r]), reverse=True)
+        if seeds and len(seeds) == playoff_teams:   # the bracket is set: Sleeper's seeds and tiebreaks
+            standing = list(seeds) + [r for r in standing if r not in seeds]
         means = {r: teams[r]["mean"] for r in rids}
         if 0 < playoff_teams < n:
             def po_score(t, r, it=it):
@@ -197,6 +202,8 @@ def simulate_season(teams: dict, schedule: dict, weeks: list[int], sd: float, pl
         for i, rid in enumerate(standing):
             if i < playoff_teams:
                 out[rid]["playoffs"] += 1
+            if i < byes:
+                out[rid]["byes"] += 1
             out[rid]["wins"] += wins[rid]
     return out
 
@@ -204,12 +211,14 @@ def simulate_season(teams: dict, schedule: dict, weeks: list[int], sd: float, pl
 def draft_order_now(store: Store, league_id: str, season: str, n: int, rule: str) -> dict | None:
     """roster_id -> slot for a draft whose order is already decided: the draft object's own order
     when Sleeper has it, else last season's final standings and bracket (by the league's rule)."""
-    for d in store.query("SELECT slot_to_roster_id, draft_order FROM draft WHERE league_id=? AND season=? "
+    for d in store.query("SELECT status, slot_to_roster_id, draft_order FROM draft WHERE league_id=? AND season=? "
                          "ORDER BY (player_type=1) DESC", (league_id, str(season))):
-        s2r = {int(k): int(v) for k, v in json.loads(d["slot_to_roster_id"] or "{}").items() if v is not None}
-        if len(s2r) == n:
-            return {rid: slot for slot, rid in s2r.items()}
         order = json.loads(d["draft_order"] or "{}")
+        s2r = {int(k): int(v) for k, v in json.loads(d["slot_to_roster_id"] or "{}").items() if v is not None}
+        # Sleeper fills slot_to_roster_id with a placeholder before the order is set: trust it only
+        # once the commissioner has set the order (draft_order) or the draft has started
+        if len(s2r) == n and (order or d["status"] in ("drafting", "paused", "complete")):
+            return {rid: slot for slot, rid in s2r.items()}
         if len(order) == n:
             by_owner = {r["owner_id"]: r["roster_id"] for r in store.query(
                 "SELECT roster_id, owner_id FROM roster WHERE league_id=?", (league_id,))}
@@ -234,6 +243,30 @@ def draft_order_now(store: Store, league_id: str, season: str, n: int, rule: str
     else:
         order = worst_first
     return {rid: i + 1 for i, rid in enumerate(order)}
+
+
+def bracket_seeds(store: Store, league_id: str, k: int, teams: dict) -> list | None:
+    """Seeds 1..k from Sleeper's bracket once it's set (6 teams): the two bye teams (in round 2
+    but not round 1) by record, then round 1's two games as 3 v 6 and 4 v 5, the game with the
+    better-placed team being 3 v 6. None when the bracket isn't there yet."""
+    if k != 6:
+        return None
+    r1, r2 = [], set()
+    for r in store.query("SELECT round, t1, t2 FROM bracket WHERE league_id=? AND bracket='winners' "
+                         "AND round IN (1, 2) AND place IS NULL", (league_id,)):
+        if int(r["round"]) == 1 and r["t1"] is not None and r["t2"] is not None:
+            r1.append((r["t1"], r["t2"]))
+        elif int(r["round"]) == 2:
+            r2 |= {t for t in (r["t1"], r["t2"]) if t is not None}
+    if len(r1) != 2:
+        return None
+    key = lambda r: (teams.get(r, {}).get("wins", 0), teams.get(r, {}).get("pf", 0))  # noqa: E731
+    byes = sorted(r2 - {t for g in r1 for t in g}, key=key, reverse=True)
+    if len(byes) != 2:
+        return None
+    games = sorted((sorted(g, key=key, reverse=True) for g in r1), key=lambda g: key(g[0]), reverse=True)
+    (s3, s6), (s4, s5) = games
+    return byes + [s3, s4, s5, s6]
 
 
 def played_playoff_games(store: Store, league_id: str, po_start: int) -> dict:
@@ -456,14 +489,18 @@ def build(store: Store, weights: dict | None = None) -> dict:
         log.warning("player simulation failed: %s", exc)
         scores = None
     decided = played_playoff_games(store, lid, po_start)
+    seeds = bracket_seeds(store, lid, playoff_teams, teams) if not weeks else None
+    if st.get("playoff_round_type"):
+        log.warning("playoff rounds longer than a week (playoff_round_type %s): the simulation plays "
+                    "one week per round", st.get("playoff_round_type"))
     sim = simulate_season(teams, schedule, weeks, sd, playoff_teams, rule=rule, fixed=fixed,
-                          scores=scores, playoff_weeks=po_weeks, decided=decided) if teams else {}
+                          scores=scores, playoff_weeks=po_weeks, decided=decided, seeds=seeds) if teams else {}
 
     sims = sum(sim[next(iter(sim))]["slots"]) if sim else 1
     store.write_frame("season_sim", [
         {"roster_id": rid, "mean_weekly": round(teams[rid]["mean"], 1),
          "exp_wins": round(s["wins"] / sims, 2), "p_playoffs": round(s["playoffs"] / sims, 3),
-         "p_title": round(s["titles"] / sims, 3),
+         "p_title": round(s["titles"] / sims, 3), "p_bye": round(s.get("byes", 0) / sims, 3),
          "p_first_pick": round(s["slots"][1] / sims, 3), "p_top3": round(sum(s["slots"][1:4]) / sims, 3),
          "exp_slot": round(sum(i * c for i, c in enumerate(s["slots"])) / sims, 2)}
         for rid, s in sim.items()

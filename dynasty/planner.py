@@ -96,6 +96,8 @@ class League:
     """Everything the planner needs, loaded once for all teams."""
 
     def __init__(self, store: Store):
+        from .trade import trades_count_now
+        self.trades_now = trades_count_now(store)   # same rule as the trade lab and finder
         lg = store.query("SELECT * FROM league_season WHERE is_current=1")[0]
         self.lid = lid = lg["league_id"]
         self.season = int(lg["season"])
@@ -284,7 +286,7 @@ def _plan(lg: League, rid: int) -> dict:
     r = lg.rank[rid]
     tw, sim = lg.tw.get(rid, {}), lg.sim.get(rid, {})
     dl = lg.deadline
-    open_deadline = bool(lg.weeks_to_deadline)
+    open_deadline = bool(lg.weeks_to_deadline) and lg.trades_now
     young_val = tw.get("value_young") or 0
     pval = tw.get("player_value") or 0
 

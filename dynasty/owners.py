@@ -76,6 +76,7 @@ def _package(values: list[float], p: float | None = None) -> float:
 
 PLAYOFF_WEIGHT = 2.0   # a start in the winners' bracket counts double
 TITLE_WEIGHT = 3.0     # ... and triple in the champion's own playoff run
+BANK_SHRINK = 6        # banked points are shrunk toward 0 by this many starts' worth
 FLEX_POS = ("RB", "WR", "TE")
 REPL_DEFAULT = {"QB": 15.8, "RB": 8.3, "WR": 8.4, "TE": 8.1}
 DAY_LOOKBACK = 3       # days back to find the value snapshot for "on the day"
@@ -144,6 +145,12 @@ FAIR = 0.10        # a trade is even when every side is within 10%
 FAIR_EST = 0.25    # ... and within 25% when judged at estimated (model-only) values of the day
 
 
+def _signed_package(vals: list[float], p: float) -> float:
+    """Package value of a haul whose pieces can be below zero (a player who cost his team
+    points): the positive pieces packaged as usual, less the negative ones."""
+    return _package([v for v in vals if v > 0], p) + sum(v for v in vals if v < 0)
+
+
 def _sides_net(sides: list[dict], val, p: float) -> list[tuple[float, float]]:
     """(got, gave) per side, packaged per counterparty: what side i got from side j is packaged
     on its own, and that same package is what j gave i. A three-team trade then nets to zero."""
@@ -155,7 +162,7 @@ def _sides_net(sides: list[dict], val, p: float) -> list[tuple[float, float]]:
             if a["k"] != "faab" and a.get("from") is not None and val(a) is not None:
                 by_from[a["from"]].append(val(a))
         for j, vs in by_from.items():
-            pk[(j, i)] = _package(vs, p)
+            pk[(j, i)] = _signed_package(vs, p)
     return [(sum(v for (j, i2), v in pk.items() if i2 == i), sum(v for (j2, _), v in pk.items() if j2 == i))
             for i in range(n)]
 
@@ -197,6 +204,23 @@ def trade_log(store: Store) -> list[dict]:
                             LEFT JOIN league_member m ON m.user_id=o.user_id AND m.league_id=?""", (cur,)):
         names[r["user_id"]] = {"owner": r["display_name"], "team": (r["team_name"] or r["display_name"] or "").strip()}
 
+    from .dayvalues import cut_for
+
+    def week_of(ms, lid, fallback):
+        """The NFL week a move went through (Sleeper's week is when a trade was proposed)."""
+        if not ms:
+            return fallback or 0
+        se, played = cut_for(_day(ms))
+        ls = season_n.get(lid, se)
+        if se > ls:
+            return 99                 # after that league's season (its winter): no starts left
+        if se < ls or played <= 0:
+            return fallback or 0      # before its season started
+        # a trade can sit for weeks before it's accepted: never earlier than Sleeper's week
+        return max(fallback or 0, min(18, played + 1))
+
+    season_n = {lid: int(sv) for lid, sv in leagues.items()}
+
     def who(lid, rid):
         """A franchise across seasons: its owner (the roster id within a league if unowned)."""
         return owner_of.get((lid, rid)) or f"{lid}:{rid}"
@@ -226,12 +250,11 @@ def trade_log(store: Store) -> list[dict]:
             for r in store.query("SELECT position, MAX(repl_ppg) r FROM player_projection GROUP BY position"):
                 if r["position"] in repl and r["r"]:
                     repl[r["position"]] = r["r"]
-    season_n = {lid: int(sv) for lid, sv in leagues.items()}
     po_start = {r["league_id"]: r["playoff_week_start"] or 15
                 for r in store.query("SELECT league_id, playoff_week_start FROM league_season")}
     in_bracket = set()      # (league, week, roster) that played a winners-bracket game that week
     champ = {}
-    for r in store.query("SELECT * FROM bracket WHERE bracket='winners'"):
+    for r in store.query("SELECT * FROM bracket WHERE bracket='winners' AND (place IS NULL OR place=1)"):
         wk = po_start.get(r["league_id"], 15) + int(r["round"] or 1) - 1
         for t in (r["t1"], r["t2"]):
             if t is not None:
@@ -288,6 +311,7 @@ def trade_log(store: Store) -> list[dict]:
             gain = pts - displaced(lid, w, rid, pid, pos)
             starts[(who(lid, rid), pid)].append((season_n[lid], w, gain, wgt, season_n[lid] if title else None))
     # when each player and pick left each franchise: dropped, or sent away in a trade
+    reversed_ = _reversed_trades(store)
     exits = defaultdict(list)       # (franchise, player) -> [(ms, (season, week), how, transaction)]
     pick_exits = defaultdict(list)  # (franchise, season, round, original roster) -> [(ms, transaction)]
     for r in store.query(
@@ -297,9 +321,9 @@ def trade_log(store: Store) -> list[dict]:
            FROM txn_move m JOIN txn t ON t.transaction_id=m.transaction_id
            WHERE t.status='complete' AND m.kind IN ('add','drop','pick')"""):
         lid = r["league_id"]
-        if lid not in season_n:
+        if lid not in season_n or r["transaction_id"] in reversed_:
             continue
-        sw = (season_n[lid], r["week"] or 0)
+        sw = (season_n[lid], week_of(r["ts"], lid, r["week"]))
         if r["kind"] == "pick":
             if r["from_roster_id"] is not None:
                 pick_exits[(who(lid, r["from_roster_id"]), str(r["pick_season"]), r["pick_round"],
@@ -309,8 +333,9 @@ def trade_log(store: Store) -> list[dict]:
         elif r["kind"] == "drop":
             exits[(who(lid, r["roster_id"]), r["player_id"])].append((r["ts"] or 0, sw, "dropped", None))
         elif r["from_roster_id"] is not None:
+            how = "traded" if r["type"] == "trade" else "moved"   # a commissioner move brings nothing back
             exits[(who(lid, r["from_roster_id"]), r["player_id"])].append(
-                (r["ts"] or 0, sw, "traded", r["transaction_id"]))
+                (r["ts"] or 0, sw, how, r["transaction_id"]))
 
     # ---- package exponent, fitted first: on-the-day values from snapshots don't depend on trees
     day_scale = _DayScale(store, hist, info)
@@ -325,16 +350,21 @@ def trade_log(store: Store) -> list[dict]:
         """(share, credit, names) for one asset the franchise sent away in a later trade, or None
         when that trade brought back nothing valued (e.g. only FAAB)."""
         ret = returns.get((txn, fr))
-        if not ret or key not in ret["gave"] or ret["got"] <= 0:
-            return None
+        if not ret or key not in ret["gave"] or not ret["names"]:
+            return None          # no record, or only FAAB came back (FAAB isn't valued)
         tot = sum(ret["gave"].values()) or 1.0
         share = ret["gave"][key] / tot
         return share, share * ret["got"], ret["names"]
 
     def value_left(pid, day):
-        """A player's value on the day he left: that day's snapshot, else today's."""
+        """A player's value on the day he left: that day's snapshot, else the model's estimate
+        for that day (as for old trades), else today's."""
         snap_ = hist.after(day)
-        return (hist.players[snap_].get(pid, 0.0), "then") if snap_ else (val.get(pid, 0.0), "today")
+        if snap_:
+            return hist.players[snap_].get(pid, 0.0), "then"
+        c = day_scale.cut(day)
+        v = day_scale.player(c, pid, pos_of(pid)) if c else None
+        return (float(v), "estimated") if v is not None else (val.get(pid, 0.0), "today")
 
     def hold(fr, pid, since_ms, since_sw):
         """Banked + remaining value of a player a franchise acquired at since_ms / since_sw."""
@@ -350,6 +380,9 @@ def trade_log(store: Store) -> list[dict]:
                     n += 1
                     if title:
                         titles.add(title)
+        # a few starts say little about what he added (one week's bench comparison is noisy), so
+        # the total is shrunk toward zero by BANK_SHRINK starts' worth
+        par = par * n / (n + BANK_SHRINK) if n else 0.0
         banked = k * par
         res = {"banked": round(banked), "banked_pts": round(par, 1), "starts": n}
         if titles:
@@ -357,9 +390,9 @@ def trade_log(store: Store) -> list[dict]:
         if out_:
             day = _day(out_[0])
             res["left"] = {"date": day, "how": out_[2]}
-            if out_[2] == "dropped":
-                remain = once = 0.0            # a dropped player brings nothing back
-                res["left"]["valued"] = "dropped"
+            if out_[2] in ("dropped", "moved"):
+                remain = once = 0.0            # dropped (or moved away by the commissioner): nothing back
+                res["left"]["valued"] = out_[2]
             else:
                 once, when = value_left(pid, day)
                 tree = follow(out_[3], fr, ("p", pid))
@@ -372,8 +405,8 @@ def trade_log(store: Store) -> list[dict]:
         else:
             remain = once = val.get(pid, 0.0)
         res["remain"] = round(remain)
-        res["value"] = round(max(0.0, banked + remain))
-        res["once"] = round(max(0.0, banked + once))
+        res["value"] = round(banked + remain)     # can be below 0: he cost the team points
+        res["once"] = round(banked + once)
         return res
 
     def pick_left(fr, key, since_ms):
@@ -401,7 +434,10 @@ def trade_log(store: Store) -> list[dict]:
             sides.append({"roster_id": crid, "user_id": uid, "team": nm.get("team") or f"Team {rid}",
                           "owner": nm.get("owner"), "left_league": crid is None, "got": []})
         t_ms = t["status_updated"] or t["created"] or 0
-        t_sw = (season_n.get(lid, 0), t["week"] or 0)
+        if t["transaction_id"] in reversed_:
+            continue                           # undone by the commissioner: not a trade
+        t_wk = week_of(t["status_updated"] or t["created"], lid, t["week"])
+        t_sw = (season_n.get(lid, 0), t_wk)
         t_day = _day(t_ms)
         snap_day = hist.on(t_day)
         est = day_scale.cut(t_day) if not snap_day else None
@@ -426,7 +462,7 @@ def trade_log(store: Store) -> list[dict]:
                 a = {"k": "pick", "from": frm, "season": season, "round": rnd,
                      "orig": orig_cur, "orig_team": orig_nm.get("team")}
                 hit = used.get((season, rnd, orig))
-                fut = future.get((season, rnd, orig_cur if orig_cur is not None else orig))
+                fut = future.get((season, rnd, orig)) or future.get((season, rnd, orig_cur))
                 ex = pick_left(fr, (season, rnd, orig), t_ms)
                 if hit and ex and hit.get("drafted_ms") and ex[0] > hit["drafted_ms"]:
                     ex = None                    # traded after the draft: that's the player's exit
@@ -483,11 +519,15 @@ def trade_log(store: Store) -> list[dict]:
                         if not w or w <= 0:            # no usable value of the day: today's / at exit
                             w = a.get("once") or a.get("today") or a["value"]
                         gave[keys[id(a)]] = gave.get(keys[id(a)], 0.0) + max(1.0, w or 0.0)
+            by_from = defaultdict(list)          # packaged per partner, as on the trade's card
+            for a in got:
+                if a.get("from") is not None:
+                    by_from[a["from"]].append(a["value"])
             returns[(t["transaction_id"], who(lid, rid))] = {
-                "got": _package([a["value"] for a in got], P), "gave": gave,
+                "got": max(0.0, sum(_package(v, P) for v in by_from.values())), "gave": gave,
                 "names": [x["name"] if x["k"] == "player" else f"{x['season']} round {x['round']}"
                           for x in sorted(got, key=lambda x: -x["value"])][:3]}
-        rec = {"id": t["transaction_id"], "season": leagues.get(lid), "week": t["week"],
+        rec = {"id": t["transaction_id"], "season": leagues.get(lid), "week": t_wk,
                "ts": t["status_updated"] or t["created"], "sides": sides}
         assets = [a for sd in sides for a in sd["got"] if a["k"] != "faab"]
         if not assets:
@@ -526,13 +566,43 @@ def trade_log(store: Store) -> list[dict]:
     return out
 
 
+def _reversed_trades(store: Store, hours: float = 72) -> set:
+    """Trades the commissioner undid: a commissioner move soon after that puts most of the trade's
+    players back on the rosters they came from. Both the trade and the undoing move are ids here."""
+    out = set()
+    trades = store.query("SELECT transaction_id, COALESCE(status_updated, created) ts FROM txn "
+                         "WHERE status='complete' AND type='trade'")
+    fixes = store.query("SELECT transaction_id, COALESCE(status_updated, created) ts FROM txn "
+                        "WHERE status='complete' AND type='commissioner'")
+    if not fixes:
+        return out
+    moves = defaultdict(list)
+    for m in store.query("SELECT transaction_id, roster_id, from_roster_id, player_id FROM txn_move "
+                         "WHERE kind='add' AND player_id IS NOT NULL"):
+        moves[m["transaction_id"]].append(m)
+    for t in trades:
+        sent = {(m["player_id"], m["from_roster_id"]) for m in moves[t["transaction_id"]] if m["from_roster_id"] is not None}
+        if not sent:
+            continue
+        for c in fixes:
+            if not (0 <= (c["ts"] or 0) - (t["ts"] or 0) <= hours * 3600 * 1000):
+                continue
+            back = {(m["player_id"], m["roster_id"]) for m in moves[c["transaction_id"]]}
+            if len(sent & back) * 2 >= len(sent):
+                out |= {t["transaction_id"], c["transaction_id"]}
+    return out
+
+
 def _snapshot_samples(store: Store, hist: "_History") -> list[tuple[list, list]]:
     """(side A values, side B values) at the values of the day, for two-team trades made since
     the daily value history began (real snapshot values only, no estimates)."""
     from collections import defaultdict as dd
     out = []
+    undone = _reversed_trades(store)
     for t in store.query("SELECT transaction_id, COALESCE(status_updated, created) ts, roster_ids FROM txn "
                          "WHERE status='complete' AND type='trade'"):
+        if t["transaction_id"] in undone:
+            continue
         day = hist.on(_day(t["ts"]))
         if not day:
             continue

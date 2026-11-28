@@ -243,6 +243,7 @@ class Phase4PipelineTest(Phase3PipelineTest):
         if proj and proj[0]["r"]:
             wr = proj[0]["r"]
         expect = (30 - wr) + (20 - wr) + 2 * (25 - wr) + 2 * (50 - wr)
+        expect *= 4 / (4 + owners.BANK_SHRINK)                 # a few starts: shrunk toward 0
         self.assertEqual(jj["starts"], 4)                      # not roster 7's week 2, not week 17
         self.assertAlmostEqual(jj["banked_pts"], round(expect, 1), places=1)
         k = owners.value_per_point(self.store)
@@ -281,7 +282,7 @@ class Phase4PipelineTest(Phase3PipelineTest):
         _, mine = self._mine()
         jj = [a for a in mine["got"] if a["k"] == "player"][0]
         self.assertEqual(jj["starts"], 1)
-        self.assertAlmostEqual(jj["banked_pts"], 25.0 - 18.0, places=1)   # not 25 - replacement
+        self.assertAlmostEqual(jj["banked_pts"], (25.0 - 18.0) / (1 + owners.BANK_SHRINK), places=1)   # not 25 - replacement
 
     def test_title_run_counts_triple(self):
         lid = self._jefferson([("6794", 15, 20.0, 1), ("6794", 16, 20.0, 1)])
@@ -299,7 +300,7 @@ class Phase4PipelineTest(Phase3PipelineTest):
         proj = self.q("SELECT MAX(repl_ppg) r FROM player_projection WHERE position='WR'")
         if proj and proj[0]["r"]:
             wr = proj[0]["r"]
-        self.assertAlmostEqual(jj["banked_pts"], round(2 * owners.TITLE_WEIGHT * (20 - wr), 1), places=1)
+        self.assertAlmostEqual(jj["banked_pts"], round(2 * owners.TITLE_WEIGHT * (20 - wr) * 2 / (2 + owners.BANK_SHRINK), 1), places=1)
         self.assertEqual(jj["titles"], [2026])
 
     def test_trade_tree(self):
@@ -351,6 +352,16 @@ class Phase4PipelineTest(Phase3PipelineTest):
         self.assertEqual(jj["day"], 5000)
         pk = [a for a in theirs["got"] if a["k"] == "pick"][0]
         self.assertGreater(pk["day"], 0)                                     # pick values: never 0 for lack of history
+
+    def test_commissioner_reversal_not_judged(self):
+        lid = self.q("SELECT league_id FROM league_season WHERE is_current=1")[0]["league_id"]
+        self.store.upsert("txn", [{"transaction_id": "t-undo", "league_id": lid, "season": "2026", "week": 3,
+                                   "type": "commissioner", "status": "complete", "created": 1790000200000,
+                                   "status_updated": 1790000200000}])
+        self.store.upsert("txn_move", [{"transaction_id": "t-undo", "seq": 0, "kind": "add", "roster_id": 7,
+                                        "from_roster_id": MY_ROSTER, "player_id": "6794"}])
+        self.store.commit()
+        self.assertNotIn("t-trade-1", [t["id"] for t in owners.trade_log(self.store)])
 
     def test_cut_for(self):
         from dynasty import dayvalues

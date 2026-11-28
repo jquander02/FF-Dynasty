@@ -106,8 +106,9 @@ def trades_count_now(store: Store) -> bool:
     lg = store.query("SELECT trade_deadline FROM league_season WHERE is_current=1")
     st = store.query("SELECT body FROM raw_snapshot WHERE endpoint='state/nfl'")
     state = json.loads(st[0]["body"]) if st and st[0]["body"] else {}
-    if state.get("season_type") == "post":
-        return False
+    status = store.query("SELECT status FROM league_season WHERE is_current=1")
+    if state.get("season_type") == "post" or (status and status[0]["status"] == "complete"):
+        return False          # the season is over and the league hasn't renewed yet
     if state.get("season_type") != "regular":
         return True
     dl = (lg[0]["trade_deadline"] if lg else None) or 0

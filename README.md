@@ -61,8 +61,13 @@ Everything is open to anyone with the link (there is no PIN).
   added to that team's lineup since the trade, over the player he kept on the bench (the backup
   with the best PPG so far that season and at least replacement level: same position first,
   then any flex position for a RB/WR/TE; else a replacement-level starter), at the median
-  value-per-point of the 200 most valuable players. Starts in winners-bracket games count
-  double and in the champion's title run triple (a "Title" badge); banked can be negative.
+  value-per-point of the 200 most valuable players, shrunk toward zero by 6 starts' worth
+  (one week's bench comparison is noisy). Starts in winners-bracket title-path games count
+  double and in the champion's title run triple (a "Title" badge); banked can be negative, and
+  a side's haul is its positive pieces packaged less any negative ones. A trade the commissioner
+  undid soon after (a commissioner move putting most of its players back) isn't counted, and a
+  player the commissioner moved away brings nothing back. A trade's week is when it went
+  through, not when it was proposed.
   What's left: today's value while he's on the team; if the team traded him on, his share of
   the packaged haul that later trade brought back, down the chain (trade trees); if dropped,
   nothing. Franchises are followed by owner across seasons. A team's record is its cards'
@@ -110,9 +115,11 @@ reload button at the top fetches the newest refresh. Each screen has a "How this
    replacement-level player (sized from this league's lineup: 12 teams, 1 QB, 2 RB,
    2 WR, 1 TE, 1 FLEX), discounted by year. The window rolls: as games are played, a share of
    a fourth season phases in and the discounts slide (1.0 now, 0.9 a year out, ...), so values
-   don't jump when a season ends or the league renews. In the offseason, a season that hasn't
-   started isn't counted as missed games. A veteran with no NFL team keeps 10% of his value in
-   season, 35% in the offseason (free agents still sign).
+   don't jump when a season ends or the league renews. Once the league has renewed but the
+   season hasn't started, players are projected through the last finished season and moved on
+   a season (as the backtest does), with this year's rookies left as they are. A veteran with no NFL team keeps 10% of this season's
+   value during the season and preseason, 35% of it otherwise, and 35% of later seasons' (free
+   agents often sign).
 3. **Market.** FantasyCalc (12-team, 1QB, full PPR dynasty, from real trades) and
    DynastyProcess values, stored daily.
 4. **Blend.** All three are put on FantasyCalc's value scale by rank and blended
@@ -171,7 +178,8 @@ Tables: `player_week`, `player_season`, `age_curve`, `draft_prior`, `player_proj
 ## Windows, draft odds and pick values (phase 3)
 
 - **Team strength:** each roster's best starting lineup by projected points per game, for the
-  rest of this season (a player listed Out at 85% of his projection, one on IR at 30%), next
+  rest of this season (an injured player counts by his chance of playing: 85% for Out, 30% on
+  IR, times what he'd add to the healthy lineup), next
   season, and two seasons out.
   Labels: *Dynasty power* (top third now and later), *Win now*, *Rising*, *Rebuild*, *Middle*.
 - **Draft odds:** the rest of the regular season is simulated 10,000 times on Sleeper's real
@@ -179,7 +187,8 @@ Tables: `player_week`, `player_season`, `age_curve`, `draft_prior`, `player_proj
   strength, with spread measured from this league's own matchups. The rookie draft is assumed
   linear, worst record first (ties by points for); the refresh summary checks that rule
   against the last rookie draft. Playoff games already played keep their results, and the
-  6-team bracket is Sleeper's fixed one (1 seed meets the 4/5 winner). Once a season is over,
+  6-team bracket is Sleeper's fixed one (1 seed meets the 4/5 winner); once Sleeper has set
+  the bracket, its seeds are used (its tiebreaks). Once a season is over,
   this year's draft order is fixed: Sleeper's own when set, else the final standings and bracket.
   Drafts after next use projected strength plus wide noise.
 - **Pick value:** 60% from what this league's past rookie picks are worth now at each
@@ -253,11 +262,14 @@ Tables: `owner_profile`, `trade_review`, `trade_suggestion`.
   within three hours of a kickoff.
 - **Season simulation inputs:** every rostered player (IR included, so returns count) for each
   remaining week: points if he plays and the chance he plays. For weeks after this one, a
-  player Sleeper projects still only plays with his expected share of games (injuries happen).
+  player Sleeper projects still only plays with his expected share of games (injuries happen);
+  one listed Out this week is 0.6 as likely to play next week, and one on IR has no floor.
 - **Waivers:** for every team and free agent, the points he adds to that team's best lineup in
   each remaining week (regular-season weeks by how much the team still has to play for: a team
-  that's out gains little now; playoff weeks by its chance of still being alive that round) plus his model value beyond
-  this season. Bids pay only for the edge over the next-best free agent (lineup gain over the
+  that's out gains little now; playoff weeks by its chance of still being alive that round, and
+  a team with a first-round bye gains nothing in round 1) plus his model value beyond
+  this season, scaled by how far the blended value agrees with the model (a backup the markets
+  don't list isn't a top stash). Bids pay only for the edge over the next-best free agent (lineup gain over the
   best other free agent at his position, future value over the best other stash), since that
   one is free: bid = remaining FAAB × edge ÷ (edge + 150), capped at 75%, held to just above
   the most interested rival's worth when that's lower. Drop = the active player whose loss

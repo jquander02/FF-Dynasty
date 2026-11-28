@@ -61,6 +61,8 @@ class ModelConfig:
     inseason_weight: float = 1.0          # extra weight on this season's games while it's in progress (tested: 1.0 best)
     backup_regress: bool = False          # thin veteran samples regress toward backup level (tested 2026-11: slightly worse)
     vet_play_share: bool = False          # veterans under 10 games use their own playing time (tested 2026-11: rank corr .595 -> .588)
+    backup_regress_pos: tuple = ()        # ... for these positions only (e.g. ("QB",))
+    vet_play_share_pos: tuple = ()        # ... for these positions only
     use_ranges: bool = False              # value from real outcome ranges (fit_outcome_ranges) when available
     td_regress: float = 0.0               # share of touchdowns above/below expectation removed from PPG (tested: no help)
     learned_current: bool = True          # learned corrections for this season's PPG and games (learned.py)
@@ -484,7 +486,7 @@ def project(players: list[dict], seasons: list[dict], curves: dict, prior: dict,
         pw = pc.prior_games * (1.0 if young else pc.vet_prior_share)
         rw = pc.regress_games if den > 0 else 0.0
         target = pos_mean.get(pos, prior_ppg)
-        if cfg.backup_regress and not young and pos in pos_low and target:
+        if (cfg.backup_regress or pos in cfg.backup_regress_pos) and not young and pos in pos_low and target:
             target = pos_low[pos] + (target - pos_low[pos]) * min(1.0, den / cfg.season_games)
         talent = (num + pw * prior_ppg + rw * target) / (den + pw + rw) if (den + pw + rw) else 0.0
 
@@ -529,7 +531,7 @@ def project(players: list[dict], seasons: list[dict], curves: dict, prior: dict,
 def availability(v: dict, offset: int, share: dict, cfg: ModelConfig) -> float:
     """Share of games a player is expected to play. Young players with little NFL history play as
     often as their draft range typically does (busts and depth players play less)."""
-    if cfg.play_from_history and v.get("play_share") is not None and (v["games_history"] >= 10 or (cfg.vet_play_share and v["nfl_year"] > 3)):
+    if cfg.play_from_history and v.get("play_share") is not None and (v["games_history"] >= 10 or ((cfg.vet_play_share or v["position"] in cfg.vet_play_share_pos) and v["nfl_year"] > 3)):
         return min(cfg.availability, v["play_share"]) if cfg.play_cap else v["play_share"]
     if not cfg.prior_per_game or v["nfl_year"] > 3 or v["games_history"] >= 10:
         return cfg.availability
@@ -577,6 +579,22 @@ def range_excess(ranges: dict, pos: str, h: int, ppg: float, repl: float, young:
     if not rs:
         return None
     return sum(max(0.0, ppg * x - repl) for x in rs) / len(rs)
+
+
+def shift_to_next_season(proj: dict, rookies: set) -> dict:
+    """Projections made through the last finished season, moved one season on so the first
+    horizon is the coming season (how the model sees the offseason once the league has renewed).
+    This year's rookies are left as they are: with no NFL seasons, their first horizon already
+    is their rookie season. The new third season extends the trend from the last two, never up."""
+    out = {}
+    for k, v in proj.items():
+        if k in rookies:
+            out[k] = v
+            continue
+        y2, y3 = v["ppg_y2"], v["ppg_y3"]
+        out[k] = dict(v, ppg_ros=v["ppg_y1"], ppg_y1=y2, ppg_y2=y3,
+                      ppg_y3=y3 * min(1.0, y3 / y2) if y2 and y2 > 0 else y3)
+    return out
 
 
 NO_TEAM_INSEASON = 0.1     # value kept by a veteran with no NFL team during the season
@@ -724,8 +742,17 @@ def build(store: Store, cfg: ModelConfig | None = None) -> dict:
             "birth": (birth.get(g) if g else None) or sleeper_birth.get(pid),
             "draft": (draft_by_gsis.get(g) if g else None) or draft_by_sleeper.get(pid),
         })
-    proj = project(players, seasons, curves, prior, current, cfg,
-                   current_games=last_leg if state.get("season_type") == "regular" else None)
+    unstarted = state.get("season_type") != "regular" and not any(r["season"] == current for r in seasons)
+    if unstarted:
+        # the league has renewed but the season hasn't started: project through the last
+        # finished season and move on a season, exactly as the backtest validates it (projecting
+        # "as of" an empty season re-weights the history and skips a year of growth)
+        rookies = {p["key"] for p in players
+                   if (p.get("draft") and p["draft"]["year"] >= current) or not (p.get("years_exp") or 0)}
+        proj = shift_to_next_season(project(players, seasons, curves, prior, current - 1, cfg), rookies)
+    else:
+        proj = project(players, seasons, curves, prior, current, cfg,
+                       current_games=last_leg if state.get("season_type") == "regular" else None)
 
     learned_n = 0
     if cfg.learned_current:
@@ -750,9 +777,10 @@ def build(store: Store, cfg: ModelConfig | None = None) -> dict:
     for v in proj.values():
         parts = discounted(value_parts(v, repl.get(v["position"], 0.0), share, cfg, remaining), remaining, cfg)
         if v["player_id"] in no_team:
-            # unsigned: most stay unsigned during the season; in the offseason many still sign
-            parts = [x * (NO_TEAM_INSEASON if state.get("season_type") == "regular" else NO_TEAM_OFFSEASON)
-                     for x in parts]
+            # unsigned: this season he likely stays unsigned once it's under way (or about to be);
+            # later seasons, many free agents sign somewhere
+            now_f = NO_TEAM_INSEASON if state.get("season_type") in ("regular", "pre") else NO_TEAM_OFFSEASON
+            parts = [parts[0] * now_f] + [x * NO_TEAM_OFFSEASON for x in parts[1:]]
         v["repl_ppg"] = round(repl.get(v["position"], 0.0), 2)
         v["model_value"] = round(sum(parts), 1)
         v["model_value_now"] = round(parts[0] + parts[1], 1)

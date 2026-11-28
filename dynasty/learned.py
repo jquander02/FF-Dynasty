@@ -632,8 +632,9 @@ def current_season_from_bundle(b: dict, cfg: ModelConfig, season: int, week: int
         return {}
     k = week if week and week > 0 else 0
     # train on this exact week of past seasons too, so the model never predicts at a week it
-    # hasn't seen (the standard cuts are 0/4/8/12)
-    rows = history_rows(d, cfg, have[2:], cuts=tuple(sorted(set(CUTS) | {k})))
+    # hasn't seen (the standard cuts are 0/4/8/12). Past week 14 no past season has enough games
+    # left to train the points model on, so it trains at week 14 as the nearest.
+    rows = history_rows(d, cfg, have[2:], cuts=tuple(sorted(set(CUTS) | {min(k, 14)})))
     L = fit(rows, LIVE_PARAMS)
     if "ros" not in L.ppg:
         return {}

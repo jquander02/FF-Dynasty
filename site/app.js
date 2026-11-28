@@ -773,8 +773,9 @@
     // worth to each team: this season's part of a value weighed by playoff odds, later seasons by window
     const worth = (t, keys) => pkgValue([...keys].map((k) => assetWorth(k, teamWeights(t))));
     const tA = teamOf(a), tB = teamOf(b);
-    const wA = { got: worth(tA, state.get) - cutA.cost, gave: worth(tA, state.give) };
-    const wB = { got: worth(tB, state.give) - cutB.cost, gave: worth(tB, state.get) };
+    const cutWorth = (t, c) => c.players.reduce((x, p) => x + assetWorth(p.id, teamWeights(t)), 0);
+    const wA = { got: worth(tA, state.get) - cutWorth(tA, cutA), gave: worth(tA, state.give) };
+    const wB = { got: worth(tB, state.give) - cutWorth(tB, cutB), gave: worth(tB, state.get) };
     return {
       giveRaw: gv.reduce((x, y) => x + y, 0), getRaw: tv.reduce((x, y) => x + y, 0), giveAdj: ga, getAdj: ta, diff,
       verdict: Math.abs(diff) <= FAIR * big ? "fair" : diff > 0 ? "win" : "lose",
@@ -1014,7 +1015,7 @@
         <table class="mini"><thead><tr><th>Lineup pts/week</th><th class="num">Now</th><th class="num">Next yr</th><th class="num">In 2 yrs</th></tr></thead>
           <tbody><tr><td>${teamHTML(A.roster_id)}</td>${ev.a.map((x) => `<td class="num ${signCls(x)}">${sgn(x)}</td>`).join("")}</tr>
                  <tr><td>${teamHTML(B.roster_id)}</td>${ev.b.map((x) => `<td class="num ${signCls(x)}">${sgn(x)}</td>`).join("")}</tr></tbody></table>
-        <p class="note">${closed ? "The trade deadline has passed, so a deal now goes through in the offseason: it's judged on next season and later. " : ""}${fit(A, ev.a)} ${fit(B, ev.b)}</p>
+        <p class="note">${closed ? "Trades can't count this season any more (past the deadline, or the season is over), so a deal is judged on next season and later. " : ""}${fit(A, ev.a)} ${fit(B, ev.b)}</p>
         ${[[A, ev.cutA], [B, ev.cutB]].filter(([, c]) => c.n).map(([t, c]) => `<p class="note cut-note"><b>Roster spots:</b> ${esc(t.team)} ends up ${plural(c.n, "player")} over the limit and would cut ${c.players.map((p) => `${esc(p.name)} (${fmt(p.val || 0)})`).join(", ")}; that's taken off what they get.</p>`).join("")}
         <table class="mini worth"><thead><tr><th>Worth to each team</th><th class="num">Gets</th><th class="num">Gives</th><th class="num">Net</th></tr></thead>
           <tbody>${[[A, ev.wA], [B, ev.wB]].map(([t, w]) => `<tr><td>${teamHTML(t.roster_id)}</td><td class="num">${fmt(Math.max(0, w.got))}</td><td class="num">${fmt(w.gave)}</td><td class="num ${signCls(w.got - w.gave)}">${signed(Math.round(w.got - w.gave))}</td></tr>`).join("")}</tbody></table>
@@ -1330,7 +1331,8 @@
       tr.sides.forEach((sd, i) => {
         const byFrom = new Map();
         for (const a of sd.got) if (a.k !== "faab" && a.from != null) byFrom.set(a.from, [...(byFrom.get(a.from) || []), assetVal(a, view)]);
-        for (const [j, vs] of byFrom) pk.set(`${j}>${i}`, pkgSum(vs));
+        // pieces below zero (a player who cost his team points) are taken off the packaged rest
+        for (const [j, vs] of byFrom) pk.set(`${j}>${i}`, pkgSum(vs.filter((v) => v > 0)) + vs.filter((v) => v < 0).reduce((x, v) => x + v, 0));
       });
       const sumBy = (f) => [...pk].reduce((x, [k, v]) => x + (f(k.split(">").map(Number)) ? v : 0), 0);
       const sides = tr.sides.map((sd, i) => {
@@ -1484,10 +1486,10 @@
       ${how("How past trades are judged", [
         `<b>Results so far</b> counts what each team actually got out of the deal. For each player: what his starts added to that team's lineup after the trade, compared with the player he kept on the bench (the backup with the best average so far that season, at his position or, for a flex player, any flex position; a replacement-level starter if the bench had nobody that good), turned into value at the rate the model uses. Starts in winners-bracket games count double, and starts in the champion's title run triple (marked "Title"). A player who started over better options can bank less than nothing.`,
         `Then what he's still worth: today's value while he's on the team. If the team traded him on, he's worth his share of what that later trade brought back (and so on down the chain), so a player flipped for a star gets credit for the star. A dropped player brings nothing back. A player who retires keeps what he banked, so trading for an aging star isn't marked as a loss once he's done.`,
-        `A team's record is its cards' verdicts. Its net value (above, and on the Managers tab) counts a player who was traded on at his value when he left, not at what the later trade brought back, so adding up the trades counts each later trade once.`,
+        `A team's record is its cards' verdicts. Its net value (above, and on the Managers tab) counts a player who was traded on at his value when he left (estimated, like old trades, before October 2026), not at what the later trade brought back, so adding up the trades counts each later trade once.`,
         `<b>Today's value</b> counts everything at today's values, wherever the players are now; a pick shows the player taken with it. <b>On the day</b> uses the values saved on the day of the trade, which shows whether the deal was fair when it was made. Values have been saved daily since October 2026; for older trades the model is re-run with only the data that existed that day, and each player gets the value of his rank that day on today's scale. Those estimates are rough, so such a trade counts as even within 25%, and one with a player the model couldn't value that day isn't judged at all. Picks in older trades use the average value of picks in that round, or the slot's value once the draft order was set.`,
         `Draft picks: a pick a team used counts as the player it took. A pick a team passed on before the draft counts as what it was traded for, or else at what that slot turned out to be worth (players taken within three picks of it), since another team made the choice. A pick not yet used counts at its pick value.`,
-        `Each side's haul is combined as in the trade lab: two equal pieces count as ${f1(Math.pow(2, 1 / pkgP()))} of one, and in a three-team trade each pair of teams is packaged separately. A trade is even when every side is within 10%. FAAB is shown but not valued; FAAB-for-FAAB swaps aren't judged.`,
+        `Each side's haul is combined as in the trade lab: two equal pieces count as ${f1(Math.pow(2, 1 / pkgP()))} of one, and in a three-team trade each pair of teams is packaged separately. A trade is even when every side is within 10%. FAAB is shown but not valued; FAAB-for-FAAB swaps aren't listed. A trade the commissioner undid isn't counted. A player who started over better bench options can count below zero; his banked points are shrunk toward zero over his first few starts, since one week's comparison is noisy.`,
       ])}`;
   }
 

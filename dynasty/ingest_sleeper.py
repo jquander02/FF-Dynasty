@@ -757,8 +757,9 @@ def run(
         res.add("players", ingest_players(store, client))
         res.add("trending", ingest_trending(store, client))
     elif injuries_only:
-        # a quick run shortly before kickoff: fresh injury and inactive news (at most every 6 hours)
-        res.add("players", ingest_players(store, client, ttl=6 * HOUR))
+        # a quick run shortly before kickoff: fresh injury and inactive news (inactives come out
+        # 90 minutes before kickoff, so a copy over an hour old is pulled again)
+        res.add("players", ingest_players(store, client, ttl=HOUR))
 
     # Sleeper's projections for this week through the end of the playoffs (every run: news moves them)
     if str(state.get("season")) == res.season and state.get("season_type") in ("regular", "post"):

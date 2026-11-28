@@ -229,6 +229,14 @@ class Projector:
             extra = ", ".join(c for c in ("ros_share", "value_future", "model_value") if c in pc)
             for r in store.query(f"SELECT player_id, ppg_ros{', ' + extra if extra else ''} FROM player_projection"):
                 self.proj[r["player_id"]] = dict(r)
+        # how far the blended value (model + markets) agrees with the model alone: stash value for
+        # waiver bids follows the blend, so a backup the markets don't list isn't a top target
+        self.market_share = {}
+        if _has(store, "player_value"):
+            vd = store.query("SELECT MAX(snapshot_date) d FROM player_value")[0]["d"]
+            for r in store.query("SELECT player_id, value, model_scaled FROM player_value WHERE snapshot_date=? "
+                                 "AND model_scaled > 0", (vd,)):
+                self.market_share[r["player_id"]] = min(1.5, max(0.0, (r["value"] or 0.0) / r["model_scaled"]))
         self.kicker = self._kickers(store, season)
         self.qb_starter = self._qb_starters(store, season)
         # Sleeper's own projections (league-scored), the first choice for any week they cover
@@ -339,9 +347,10 @@ class Projector:
         p = self.proj.get(pid)
         if not p:
             return 0.0
+        share = self.market_share.get(pid, 1.0)
         if p.get("value_future") is not None:
-            return max(0.0, p["value_future"])
-        return max(0.0, (p.get("model_value") or 0.0) * FUTURE_FALLBACK)
+            return max(0.0, p["value_future"]) * share
+        return max(0.0, (p.get("model_value") or 0.0) * FUTURE_FALLBACK) * share
 
     def play_prob(self, pid, w) -> float:
         i = self.info.get(pid) or {}
@@ -374,6 +383,9 @@ class Projector:
         if pos == "K":
             return 0.97
         share = (self.proj.get(pid) or {}).get("ros_share")
+        inj = (self.info.get(pid) or {}).get("injury_status") or ""
+        if inj in ("IR", "PUP", "Sus", "NA"):
+            return min(1.0, share) if share is not None else 0.3   # a long absence: no floor
         return 0.9 if share is None else min(1.0, max(0.5, share))
 
     def range(self, pid, w) -> tuple[float, float] | None:
@@ -423,6 +435,8 @@ class Projector:
             if w > self.week:
                 # later weeks: Sleeper projects him healthy, but some players get hurt before then
                 p = self.attrition(pid)
+                if inj == "Out" and w - self.week == 1:
+                    p *= 0.6                     # out this week: often out next week too
                 cm, m = m, m * p
             sd = a + k * cm
             self.cond[(pid, w)] = (cm, p)
@@ -619,21 +633,23 @@ def build(store: Store, now: datetime | None = None) -> dict:
     # ---- waivers
     rostered = {p for pids in roster.values() for p in pids}
     weeks_left = [w for w in range(week, playoff_weeks[-1] + 1)]
-    odds = {r["roster_id"]: (r["p_playoffs"], r["p_title"]) for r in store.query(
-        "SELECT roster_id, p_playoffs, p_title FROM season_sim")} if _has(store, "season_sim") else {}
+    bye = "p_bye" if _has(store, "season_sim") and "p_bye" in _cols(store, "season_sim") else "0"
+    odds = {r["roster_id"]: (r["p_playoffs"], r["p_title"], r["p_bye"] or 0.0) for r in store.query(
+        f"SELECT roster_id, p_playoffs, p_title, {bye} AS p_bye FROM season_sim")} if _has(store, "season_sim") else {}
 
     def weight(rid, w):
         """How much a point in week w is worth to this team: regular-season weeks by its playoff
         hopes (a team that's out gains little from winning now), playoff weeks by its chance of
         still being alive in that round (from making the playoffs down to reaching the final)."""
-        p, t = odds.get(rid, (None, None))
+        p, t, b = odds.get(rid, (None, None, 0.0))
         if p is None:
             return 1.0 if w <= last_reg else 0.35
         if w <= last_reg:
             return min(1.0, 0.1 + 2.0 * p)
         r = w - (last_reg + 1)
         final = min(p, 2.0 * (t or 0.0))
-        alive = [p, (p * final) ** 0.5, final]
+        # round 1: only teams without a bye play (a bye team's points that week count for nothing)
+        alive = [max(0.0, p - b), (p * final) ** 0.5, final]
         return alive[min(r, 2)]
 
     start_pos = {pos for s in slots for pos in eligible(s)}
