@@ -1,0 +1,62 @@
+name: Analysis
+
+# Run by hand: studies on the real database that don't change anything (the database cache is
+# only read). Results are posted as annotations on the run.
+on:
+  workflow_dispatch:
+    inputs:
+      study:
+        description: "Which study"
+        default: all
+        type: choice
+        options: [all, trades, dayscale]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh        # never alongside a refresh (both use the database)
+  cancel-in-progress: false
+
+jobs:
+  analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          if [ -f requirements.lock ]; then pip install --require-hashes -r requirements.lock; else pip install -r requirements.txt; fi
+      - name: Restore database (read only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        with:
+          path: data
+          key: dbz-analysis-${{ github.run_id }}
+          restore-keys: dbz-
+          fail-on-cache-miss: true
+      - name: Run
+        run: |
+          gunzip -f data/dynasty.db.gz
+          post() {  # annotations are cut at 4 KB: post in pieces
+            python3 - "$1" "$2" <<'PY'
+          import sys
+          title, path = sys.argv[1], sys.argv[2]
+          s = open(path).read()
+          for i in range(0, len(s), 3800):
+              part = s[i:i + 3800].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+              print(f"::notice title={title} ({i // 3800 + 1})::{part}")
+          PY
+          }
+          for study in trades dayscale; do
+            if [ "${{ inputs.study }}" = all ] || [ "${{ inputs.study }}" = "$study" ]; then
+              python -m dynasty.ablation $study data/dynasty.db > $study.json
+              cat $study.json
+              post "$study" $study.json
+            fi
+          done

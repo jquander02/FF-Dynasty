@@ -77,6 +77,11 @@ def _package(values: list[float], p: float | None = None) -> float:
 PLAYOFF_WEIGHT = 2.0   # a start in the winners' bracket counts double
 TITLE_WEIGHT = 3.0     # ... and triple in the champion's own playoff run
 BANK_SHRINK = 6        # banked points are shrunk toward 0 by this many starts' worth
+# Switches for the ablation study (dynasty/ablation.py); the defaults are what the app uses.
+OPTS = {"displaced": True,   # starts vs the bench player kept out (False: vs a replacement starter)
+        "trees": True,       # a player traded on is worth his share of what came back (False: his value then)
+        "signed": True,      # a haul's pieces can be below zero (False: each piece floored at 0)
+        "p": None}           # package exponent override
 FLEX_POS = ("RB", "WR", "TE")
 REPL_DEFAULT = {"QB": 15.8, "RB": 8.3, "WR": 8.4, "TE": 8.1}
 DAY_LOOKBACK = 3       # days back to find the value snapshot for "on the day"
@@ -285,6 +290,8 @@ def trade_log(store: Store) -> list[dict]:
         started instead (best PPG so far that season, played that week, at least replacement
         level): same position first, else for a RB/WR/TE any flex-eligible backup; failing that,
         a replacement-level starter."""
+        if not OPTS["displaced"]:
+            return repl[pos]
         rows_ = week_rows.get((lid, w, rid), [])
         for allowed in ((pos,), FLEX_POS if pos in FLEX_POS else ()):
             best = None
@@ -340,7 +347,7 @@ def trade_log(store: Store) -> list[dict]:
     # ---- package exponent, fitted first: on-the-day values from snapshots don't depend on trees
     day_scale = _DayScale(store, hist, info)
     fit = fit_package(_snapshot_samples(store, hist))
-    P = fit["p"]
+    P = OPTS["p"] or fit["p"]
 
     # trade trees: (transaction, franchise) -> what it got there (packaged) and the weights of what
     # it gave. Filled newest trade first, so a later trade is always known before an earlier one.
@@ -395,7 +402,7 @@ def trade_log(store: Store) -> list[dict]:
                 res["left"]["valued"] = out_[2]
             else:
                 once, when = value_left(pid, day)
-                tree = follow(out_[3], fr, ("p", pid))
+                tree = follow(out_[3], fr, ("p", pid)) if OPTS["trees"] else None
                 if tree:
                     remain = tree[1]
                     res["left"].update(valued="tree", share=round(tree[0], 3), got=tree[2])
@@ -407,6 +414,8 @@ def trade_log(store: Store) -> list[dict]:
         res["remain"] = round(remain)
         res["value"] = round(banked + remain)     # can be below 0: he cost the team points
         res["once"] = round(banked + once)
+        if not OPTS["signed"]:
+            res["value"], res["once"] = max(0, res["value"]), max(0, res["once"])
         return res
 
     def pick_left(fr, key, since_ms):
@@ -466,7 +475,7 @@ def trade_log(store: Store) -> list[dict]:
                 ex = pick_left(fr, (season, rnd, orig), t_ms)
                 if hit and ex and hit.get("drafted_ms") and ex[0] > hit["drafted_ms"]:
                     ex = None                    # traded after the draft: that's the player's exit
-                moved = follow(ex[1], fr, ("k", season, rnd, orig)) if ex else None
+                moved = follow(ex[1], fr, ("k", season, rnd, orig)) if ex and OPTS["trees"] else None
                 if hit and (ex or (hit.get("by_roster") is not None and who(hit["league_id"], hit["by_roster"]) != fr)):
                     # passed on before the draft: another team chose the player, so this team is
                     # credited with what it got for the pick (trade tree), else the slot's worth
