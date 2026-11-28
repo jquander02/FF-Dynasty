@@ -81,7 +81,8 @@ BANK_SHRINK = 6        # banked points are shrunk toward 0 by this many starts' 
 OPTS = {"displaced": True,   # starts vs the bench player kept out (False: vs a replacement starter)
         "trees": True,       # a player traded on is worth his share of what came back (False: his value then)
         "signed": True,      # a haul's pieces can be below zero (False: each piece floored at 0)
-        "p": None}           # package exponent override
+        "p": None,           # package exponent override
+        "capture": None}     # a dict to receive internals (ablation only)
 FLEX_POS = ("RB", "WR", "TE")
 REPL_DEFAULT = {"QB": 15.8, "RB": 8.3, "WR": 8.4, "TE": 8.1}
 DAY_LOOKBACK = 3       # days back to find the value snapshot for "on the day"
@@ -317,6 +318,8 @@ def trade_log(store: Store) -> list[dict]:
             wgt = TITLE_WEIGHT if title else PLAYOFF_WEIGHT if bracket_game else 1.0
             gain = pts - displaced(lid, w, rid, pid, pos)
             starts[(who(lid, rid), pid)].append((season_n[lid], w, gain, wgt, season_n[lid] if title else None))
+    if OPTS.get("capture") is not None:    # for dynasty.ablation
+        OPTS["capture"]["starts"] = starts
     # when each player and pick left each franchise: dropped, or sent away in a trade
     reversed_ = _reversed_trades(store)
     exits = defaultdict(list)       # (franchise, player) -> [(ms, (season, week), how, transaction)]

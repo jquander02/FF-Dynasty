@@ -2,6 +2,7 @@
 
     python -m dynasty.ablation trades DB     # how much each grading component changes verdicts
     python -m dynasty.ablation dayscale DB   # 'on the day' estimates vs real value snapshots
+    python -m dynasty.ablation reliability DB  # signal vs noise in banked points, by baseline
 
 Trade grades have no ground truth, so `trades` reports sensitivity: how many verdicts and how
 much value each component moves (a component that changes nothing is complexity for no gain;
@@ -91,6 +92,39 @@ def trades(store: Store) -> dict:
     return out
 
 
+def reliability(store: Store) -> dict:
+    """Is the bench-player adjustment in banked points signal or noise? The adjustment is the
+    difference between the two baselines (replacement level minus the displaced bench player's
+    points). For each player's stint with a team (8+ starts) it's averaged over his odd-numbered
+    and even-numbered starts and the halves rank correlated across stints: near 0 means the
+    adjustment is week-to-week noise; clearly above 0 means it measures something persistent
+    (how good the team's bench really was). The plain per-start gain is shown for scale."""
+    from . import owners
+    caps = {}
+    for key, disp in (("displaced", True), ("replacement", False)):
+        cap = {}
+        owners.OPTS.update(displaced=disp, capture=cap)
+        try:
+            owners.trade_log(store)
+        finally:
+            owners.OPTS.update(displaced=True, capture=None)
+        caps[key] = cap["starts"]
+    out = {}
+    for name, f in (("bench adjustment", lambda d, r: d - r), ("gain vs displaced", lambda d, r: d),
+                    ("gain vs replacement", lambda d, r: r)):
+        odd, even = [], []
+        for k, st in caps["displaced"].items():
+            rs = {(x[0], x[1]): x[2] for x in caps["replacement"].get(k, [])}
+            g = [f(x[2], rs.get((x[0], x[1]), x[2])) for x in sorted(st, key=lambda x: (x[0], x[1]))]
+            if len(g) < 8:
+                continue
+            odd.append(statistics.mean(g[0::2]))
+            even.append(statistics.mean(g[1::2]))
+        out[name] = {"stints": len(odd), "split_half_rank_corr": _spearman(odd, even),
+                     "mean_per_start": round(statistics.mean(odd + even), 2) if odd else None}
+    return out
+
+
 def dayscale(store: Store) -> dict:
     """Estimate values for days that have real snapshots, as old trades are estimated, and
     compare with the snapshot (rostered QB/RB/WR/TE), plus the verdicts of the trades made on
@@ -132,7 +166,7 @@ def dayscale(store: Store) -> dict:
                             "rank_corr_top150": _spearman([est[p] for p in top], [real[p] for p in top]),
                             "median_rel_error": round(statistics.median(errs), 3) if errs else None}
     # trade verdicts on snapshot days: real values vs estimates (would the estimate have agreed?)
-    agree = n = 0
+    agree, n = {}, 0
     for tr in owners.trade_log(store):
         if not tr.get("day") or tr["day"].get("est") or len(tr["sides"]) != 2:
             continue
@@ -148,22 +182,23 @@ def dayscale(store: Store) -> dict:
             continue
         net = vals[0] - vals[1]
         big = max(vals + [1])
-        v_est = None if abs(net) <= owners.FAIR_EST * big else (0 if net > 0 else 1)
         v_real = tr["day"]["winner"] if not tr["day"]["even"] else None
         n += 1
-        agree += v_est == v_real
-    out["snapshot_trades"] = {"judged": n, "estimate_agrees_with_real": agree}
+        for band, key in ((owners.FAIR_EST, "agree_band_25"), (owners.FAIR, "agree_band_10")):
+            v_est = None if abs(net) <= band * big else (0 if net > 0 else 1)
+            agree[key] = agree.get(key, 0) + (v_est == v_real)
+    out["snapshot_trades"] = {"judged": n, **agree}
     return out
 
 
 def main(argv=None) -> int:
     argv = argv if argv is not None else sys.argv[1:]
-    if len(argv) != 2 or argv[0] not in ("trades", "dayscale"):
+    if len(argv) != 2 or argv[0] not in ("trades", "dayscale", "reliability"):
         print(__doc__)
         return 2
     store = Store(argv[1])
     try:
-        res = trades(store) if argv[0] == "trades" else dayscale(store)
+        res = {"trades": trades, "dayscale": dayscale, "reliability": reliability}[argv[0]](store)
     finally:
         store.close()
     print(json.dumps(res, indent=1))

@@ -216,6 +216,11 @@ def lineup_points(slots: list[str], by_pos: dict[str, list[float]], order: list[
 
 
 # ---------------------------------------------------------------------------- projections
+# Share of Sleeper's projection delivered k = 1, 2, ... weeks ahead (fitted 2020-24; see attrition)
+HEALTHY_AHEAD = (0.895, 0.855, 0.83, 0.815, 0.8, 0.78, 0.775, 0.765)
+OUT_AHEAD = (0.29, 0.39, 0.47, 0.49, 0.51, 0.52)
+
+
 class Projector:
     def __init__(self, store: Store, season: int, week: int, games: dict, avg_imp: dict, league_imp: float,
                  lid: str):
@@ -375,18 +380,19 @@ class Projector:
             return share * 0.6 * role
         return share * role
 
-    def attrition(self, pid) -> float:
-        """Chance a player Sleeper projects for a later week actually plays it (injuries, rest)."""
+    def attrition(self, pid, ahead: int) -> float:
+        """Share of his Sleeper projection a player delivers in a week `ahead` weeks from now
+        (injuries and rest along the way), fitted on 2020-24: Sleeper's projection for one week
+        against what players scored in later weeks, byes left out. A player out this week (or on
+        IR) gets the much lower curve of players who were out at the time."""
         pos = self.pos(pid)
         if pos == "DEF":
             return 1.0
         if pos == "K":
             return 0.97
-        share = (self.proj.get(pid) or {}).get("ros_share")
         inj = (self.info.get(pid) or {}).get("injury_status") or ""
-        if inj in ("IR", "PUP", "Sus", "NA"):
-            return min(1.0, share) if share is not None else 0.3   # a long absence: no floor
-        return 0.9 if share is None else min(1.0, max(0.5, share))
+        table = OUT_AHEAD if inj in ("Out", "IR", "PUP", "Sus", "NA") else HEALTHY_AHEAD
+        return table[min(ahead, len(table)) - 1]
 
     def range(self, pid, w) -> tuple[float, float] | None:
         """(floor, ceiling): 10th and 90th percentile of his score this week. A player who may not
@@ -434,9 +440,7 @@ class Projector:
             cm = m / p if p else m                 # Sleeper already discounts this week's injury risk
             if w > self.week:
                 # later weeks: Sleeper projects him healthy, but some players get hurt before then
-                p = self.attrition(pid)
-                if inj == "Out" and w - self.week == 1:
-                    p *= 0.6                     # out this week: often out next week too
+                p = self.attrition(pid, w - self.week)
                 cm, m = m, m * p
             sd = a + k * cm
             self.cond[(pid, w)] = (cm, p)

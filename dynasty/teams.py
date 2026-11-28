@@ -23,9 +23,10 @@ from .model import FLEX_ELIGIBLE, POSITIONS
 from .store import Store
 
 OUT_STATUSES = {"IR", "Out", "PUP", "Sus", "NA", "COV", "DNR"}
-LONG_STATUSES = OUT_STATUSES - {"Out"}
-OUT_SHARE = 0.85    # rest-of-season share for a player listed Out (usually a game or two)
-LONG_SHARE = 0.3    # ... and for one on IR / PUP / suspended
+# Rest-of-season share for a player who is out now (Out, IR, PUP, suspended): players out at
+# the time delivered about half of what healthy players did over the following weeks (2020-24,
+# weekly.OUT_AHEAD vs HEALTHY_AHEAD), so one number serves for every kind of absence.
+INJURED_SHARE = 0.55
 
 
 def best_lineup(players: list[tuple[str, str, float]], roster_positions: list[str]) -> tuple[float, set]:
@@ -96,7 +97,7 @@ def build(store: Store) -> list[dict]:
             # rest of season: scale by how much of it he's likely to miss ("Out" is usually a game
             # or two; IR and other long absences most of it, though many come back)
             st = inj.get(pid)
-            share = LONG_SHARE if (slot == "reserve" or st in LONG_STATUSES) else OUT_SHARE if st == "Out" else 1.0
+            share = INJURED_SHARE if (slot == "reserve" or st in OUT_STATUSES) else 1.0
             if p["ppg_ros"] is not None:
                 if share >= 1.0:
                     now.append((pid, p["position"], p["ppg_ros"]))

@@ -9,7 +9,7 @@ on:
         description: "Which study"
         default: all
         type: choice
-        options: [all, trades, dayscale]
+        options: [all, trades, dayscale, reliability]
 
 permissions:
   contents: read
@@ -53,7 +53,7 @@ jobs:
               print(f"::notice title={title} ({i // 3800 + 1})::{part}")
           PY
           }
-          for study in trades dayscale; do
+          for study in trades dayscale reliability; do
             if [ "${{ inputs.study }}" = all ] || [ "${{ inputs.study }}" = "$study" ]; then
               python -m dynasty.ablation $study data/dynasty.db > $study.json
               cat $study.json
