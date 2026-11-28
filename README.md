@@ -65,9 +65,9 @@ Everything is open to anyone with the link (there is no PIN).
   double and in the champion's title run triple (a "Title" badge); banked can be negative.
   What's left: today's value while he's on the team; if the team traded him on, his share of
   the packaged haul that later trade brought back, down the chain (trade trees); if dropped,
-  nothing. Franchises are followed by owner across seasons. Team totals (records, net value,
-  Managers) use `once` values instead, where a player traded on counts at his value when he
-  left, so each later trade is counted once. On the day: trades since daily values began
+  nothing. Franchises are followed by owner across seasons. A team's record is its cards'
+  verdicts; its net value totals (Past trades, Managers) use `once` values instead, where a
+  player traded on counts at his value when he left, so each later trade is counted once. On the day: trades since daily values began
   (October 2026) use that day's values; older ones re-run the model with only the data that
   existed that day (`dynasty/dayvalues.py`, table `model_value_asof`) and give each player the
   value of his rank that day on the oldest snapshot's scale (marked estimated, even within 25%,
@@ -307,13 +307,13 @@ Build and deployment → Source: GitHub Actions**. Then re-run the workflow from
 | When | What runs |
 | --- | --- |
 | Every day, 09:17 UTC (3:17am Central in winter) | Full refresh: league, players file, owners' other leagues, nflverse stats, ID mapping |
-| While games are on: every 2 hours Sat-Mon, early Tue and Fri (UTC), Thu evening | Quick refresh: league data only (rosters, scores, transactions, picks); within 3 hours of a kickoff it also refreshes the players file for injury and inactive news |
+| While games are on: every 2 hours Sat-Mon, early Tue and Fri, Thu and Fri afternoons and evenings (UTC) | Quick refresh: league data only (rosters, scores, transactions, picks); within 3 hours of a kickoff it also refreshes the players file for injury and inactive news |
 | Any time | Actions tab → Refresh and deploy → Run workflow |
 
 The database is kept between runs in GitHub's Actions cache. It holds history that can't be
 downloaded again (the daily values behind "On the day" and the value trends, rosters over time),
 so every run also saves it as an artifact (`dynasty-db`, kept 7 days) and Sunday's runs as
-`dynasty-db-weekly` (kept 90 days). If the cache is ever cleared, the next run restores the newest
+`dynasty-db-weekly` (one per week, from Sunday's full run, kept 90 days). If the cache is ever cleared, the next run restores the newest
 backup before refreshing. Actions minutes are free and unlimited for public repos.
 
 The workflow runs as three jobs with only the permissions each needs: build (read-only: tests,

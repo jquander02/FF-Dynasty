@@ -62,6 +62,17 @@ class WorkflowTest(unittest.TestCase):
         for d in ("0,1,6", "2,5"):
             self.assertIn(d, days)
 
+    def test_weekly_backup_only_from_the_full_run(self):
+        step = next(s for s in self.jobs["build"]["steps"] if s.get("id") == "weekly")
+        self.assertIn("17 9 * * *", step["run"])
+
+    def test_lock_workflow(self):
+        lock = yaml.safe_load((WF.parent / "lock.yml").read_text())
+        self.assertEqual(lock["permissions"], {})
+        text = (WF.parent / "lock.yml").read_text()
+        self.assertIn("--generate-hashes", text)
+        self.assertIn("pip-tools==", text)
+
 
 if __name__ == "__main__":
     unittest.main()

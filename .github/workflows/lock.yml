@@ -5,12 +5,13 @@ name: Lock dependencies
 on:
   workflow_dispatch:
 
-permissions:
-  contents: write   # to commit requirements.lock
+permissions: {}
 
 jobs:
   lock:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to commit requirements.lock
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -20,7 +21,7 @@ jobs:
           python-version: "3.12"
       - name: Compile the lock file
         run: |
-          pip install pip-tools
+          pip install pip-tools==7.5.0
           pip-compile --generate-hashes --allow-unsafe --strip-extras -q -o requirements.lock requirements.txt
           pip install --require-hashes -r requirements.lock
           python -m unittest discover -s tests

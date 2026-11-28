@@ -5,11 +5,12 @@ on:
     # Full refresh once a day, 3:17am Central standard time (09:17 UTC): stats, players, owners' other leagues.
     - cron: "17 9 * * *"
     # Quick league-only refreshes while games are on (times in UTC): every 2 hours Sat-Mon
-    # (Saturday and Sunday games, Monday's late window), the early hours of Tue and Fri (Monday
-    # and Thursday night games), and Thursday evening before kickoff (injury news).
+    # (Saturday and Sunday games, Monday's late window), the early hours of Tue and Fri until
+    # Monday and Thursday night games are final, and Thursday and Friday afternoons and evenings
+    # (Thanksgiving, Black Friday and Christmas games; before TNF kickoff for injury news).
     - cron: "7 */2 * * 0,1,6"
-    - cron: "7 0-4/2 * * 2,5"
-    - cron: "7 22 * * 4"
+    - cron: "7 0-6/2 * * 2,5"
+    - cron: "7 16-22/2 * * 4,5"
   workflow_dispatch:
     inputs:
       mode:
@@ -72,9 +73,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ -f data/dynasty.db.gz ] || [ -f data/dynasty.db ]; then exit 0; fi
-          id=$(gh api "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-                 -q '[.artifacts[] | select((.name=="dynasty-db" or .name=="dynasty-db-weekly") and .expired==false)]
-                     | sort_by(.created_at) | last | .id // empty')
+          # newest unexpired backup of either kind (each name listed on its own, newest first)
+          id=$(for n in dynasty-db dynasty-db-weekly; do
+                 gh api "repos/${{ github.repository }}/actions/artifacts?name=$n&per_page=20" \
+                   -q '.artifacts[] | select(.expired==false) | "\(.created_at) \(.id)"'
+               done | sort -r | head -1 | cut -d" " -f2)
           if [ -z "$id" ]; then
             echo "::warning::No database cache and no backup: this run starts from scratch"
             exit 0
@@ -169,7 +172,8 @@ jobs:
 
       - name: Check for the weekly backup
         id: weekly
-        run: echo "sunday=$([ "$(date -u +%u)" = 7 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+        # only Sunday's daily full run (quick runs every 2 hours on Sundays would each add a copy)
+        run: echo "sunday=$([ "$(date -u +%u)" = 7 ] && [ "${{ github.event.schedule }}" = "17 9 * * *" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
       - name: Back up database (weekly, 90 days)
         if: success() && steps.weekly.outputs.sunday == 'true'
@@ -178,7 +182,6 @@ jobs:
           name: dynasty-db-weekly
           path: data/dynasty.db.gz
           retention-days: 90
-          overwrite: true
 
       - name: Collect data snapshot
         if: success()

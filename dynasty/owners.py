@@ -756,14 +756,14 @@ def _scouting(store: Store, log: list[dict], owner_of: dict, names: dict) -> dic
             continue
         when = datetime.fromtimestamp((tr["ts"] or 0) / 1000, tz=timezone.utc) if tr.get("ts") else None
         in_season = bool(when and (when.month >= 9 or when.month == 1))
-        vo = tr.get("verdict_once") or tr
         for i, sd in enumerate(tr["sides"]):
             uid = sd["user_id"]
             if not uid:
                 continue
             t = out[uid]["tr"]
-            net = sd.get("net_once", sd["net"])
-            res = "even" if vo["even"] else ("won" if net > 0 else "lost")
+            net = sd.get("net_once", sd["net"])     # sums count each later trade once
+            # the record is each trade's own verdict (as on its card)
+            res = "even" if tr["even"] else ("won" if sd["net"] > 0 else "lost")
             t[res] += 1
             t["margins"].append(net)
             if t["best"] is None or net > t["best"][1]:

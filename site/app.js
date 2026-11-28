@@ -973,10 +973,10 @@
   // This-season odds take a few hundred milliseconds on a phone, so they're worked out after the
   // result is on screen (and only for the latest selection) instead of blocking every tick.
   function oddsTable(a, b, deferred) {
+    clearTimeout(oddsTable.timer);      // a newer render replaces any pending one
     const moved = tradeMoves(a, b);
     if (!moved) return "";
     if (deferred && tradeOdds.key !== JSON.stringify(moved)) {
-      clearTimeout(oddsTable.timer);
       oddsTable.timer = setTimeout(() => {
         const slot = document.getElementById("odds-slot");
         if (slot) slot.innerHTML = oddsTable(a, b, false);
@@ -1005,7 +1005,7 @@
       : d[2] > 0.3 ? `${esc(t.team)} is building for later (${esc((t.window || "").toLowerCase())}) and gets ${d[2]} points a week better in two years.`
                    : `${esc(t.team)} is building for later (${esc((t.window || "").toLowerCase())}) but gets no better in two years.`;
     return `
-      <div class="group pad" id="trade-result">
+      <div class="group pad" id="trade-result" tabindex="-1">
         <div class="verdict ${ev.verdict}">${verdict}</div>
         <div class="scale">
           <div><b>${fmt(ev.giveAdj)}</b>${esc(A.team)} gives${state.give.size > 1 ? ` (${fmt(ev.giveRaw)} before the package discount)` : ""}<div class="bar"><i style="width:${(ev.giveAdj / big) * 100}%"></i></div></div>
@@ -1446,7 +1446,7 @@
 
     let summary = "";
     if (list.length && tid != null) {
-      const res = list.map((tr) => outcome(judge(tr, sumView) || judge(tr, view), sideOf(tr, tid)));
+      const res = list.map((tr) => outcome(judge(tr, view), sideOf(tr, tid)));   // each trade's own verdict
       const total = list.reduce((x, tr) => x + (judge(tr, sumView) || judge(tr, view)).sides[sideOf(tr, tid)].net, 0);
       const picksIn = list.reduce((x, tr) => x + tr.sides[sideOf(tr, tid)].got.filter((a) => a.k === "pick").length, 0);
       const picksOut = list.reduce((x, tr) => x + tr.sides.reduce((y, sd) => y + sd.got.filter((a) => a.k === "pick" && a.from === sideOf(tr, tid)).length, 0), 0);
@@ -1460,7 +1460,7 @@
       const evenN = list.filter((tr) => judge(tr, view).even).length;
       summary = board([
         { v: list.length, l: "Trades" },
-        { v: pct(evenN / list.length), l: "Even (within 10%)" },
+        { v: pct(evenN / list.length), l: view === "day" ? "Even (within 10%, estimates 25%)" : "Even (within 10%)" },
         { v: list.filter((tr) => !judge(tr, view).even).length, l: "Lopsided" },
       ]);
     }
@@ -1484,7 +1484,7 @@
       ${how("How past trades are judged", [
         `<b>Results so far</b> counts what each team actually got out of the deal. For each player: what his starts added to that team's lineup after the trade, compared with the player he kept on the bench (the backup with the best average so far that season, at his position or, for a flex player, any flex position; a replacement-level starter if the bench had nobody that good), turned into value at the rate the model uses. Starts in winners-bracket games count double, and starts in the champion's title run triple (marked "Title"). A player who started over better options can bank less than nothing.`,
         `Then what he's still worth: today's value while he's on the team. If the team traded him on, he's worth his share of what that later trade brought back (and so on down the chain), so a player flipped for a star gets credit for the star. A dropped player brings nothing back. A player who retires keeps what he banked, so trading for an aging star isn't marked as a loss once he's done.`,
-        `A team's totals (record and net value above, and on the Managers tab) count a player who was traded on at his value when he left, not at what the later trade brought back, so each later trade counts once: in that trade's own card.`,
+        `A team's record is its cards' verdicts. Its net value (above, and on the Managers tab) counts a player who was traded on at his value when he left, not at what the later trade brought back, so adding up the trades counts each later trade once.`,
         `<b>Today's value</b> counts everything at today's values, wherever the players are now; a pick shows the player taken with it. <b>On the day</b> uses the values saved on the day of the trade, which shows whether the deal was fair when it was made. Values have been saved daily since October 2026; for older trades the model is re-run with only the data that existed that day, and each player gets the value of his rank that day on today's scale. Those estimates are rough, so such a trade counts as even within 25%, and one with a player the model couldn't value that day isn't judged at all. Picks in older trades use the average value of picks in that round, or the slot's value once the draft order was set.`,
         `Draft picks: a pick a team used counts as the player it took. A pick a team passed on before the draft counts as what it was traded for, or else at what that slot turned out to be worth (players taken within three picks of it), since another team made the choice. A pick not yet used counts at its pick value.`,
         `Each side's haul is combined as in the trade lab: two equal pieces count as ${f1(Math.pow(2, 1 / pkgP()))} of one, and in a three-team trade each pair of teams is packaged separately. A trade is even when every side is within 10%. FAAB is shown but not valued; FAAB-for-FAAB swaps aren't judged.`,
@@ -1567,6 +1567,14 @@
     document.body.style.overflow = "hidden";
     for (const el of document.querySelectorAll("body > :not(#sheet)")) el.inert = true;   // modal: page behind can't be reached
     panel.focus();
+  }
+  // From the player sheet to the trade lab: one render, and focus on the result (the row the
+  // sheet was opened from is gone once the view changes)
+  function goTrade() {
+    state.lastFocus = null;
+    closeSheet();
+    if (location.hash === "#trade") route(); else location.hash = "#trade";   // hashchange renders
+    requestAnimationFrame(() => (document.getElementById("trade-result") || view).focus?.({ preventScroll: true }));
   }
   function closeSheet() {
     if (sheet.hidden) return;
@@ -1659,7 +1667,7 @@
       state.partner = owner;
       if (state.team === owner) setTeam(null);
       state.get.clear(); state.get.add(id); state.give.clear();
-      closeSheet(); location.hash = "#trade"; route();
+      goTrade();
       return;
     }
     const sh = t.closest("[data-shop]");
@@ -1668,7 +1676,7 @@
       if (state.team !== owner) { setTeam(owner); state.give.clear(); }
       if (state.partner === owner) state.partner = null;
       state.give.add(id); state.get.clear();
-      closeSheet(); location.hash = "#trade"; route();
+      goTrade();
       return;
     }
     const hl = t.closest("[data-hist]");
