@@ -715,7 +715,7 @@
   // ---------------------------------------------------------------- Trade lab
   // Mirrors dynasty/trade.py: package value (sum v^P)^(1/P), P fitted to this league's trades
   // (owners.fit_package, 1.3 by default); best-lineup PPG for 3 horizons.
-  const FAIR = 0.10, FAIR_EST = 0.25;   // even within 10% (25% at estimated values of the day)
+  const FAIR = 0.10;   // even within 10%
   const pkgP = () => D.meta?.package?.p || 1.3;
   const FLEX = { FLEX: ["RB", "WR", "TE"], SUPER_FLEX: ["QB", "RB", "WR", "TE"], REC_FLEX: ["WR", "TE"], WRRB_FLEX: ["WR", "RB"] };
   const pkgValue = (vals) => {
@@ -1305,7 +1305,7 @@
   const TRADE_VIEWS = [
     ["total", "Results so far", "What each team got out of the trade: points its new players scored in its starting lineup, plus the value they have left (or had when the team moved them on)."],
     ["today", "Today's value", "Everything each team got, at today's values, wherever those players are now."],
-    ["day", "On the day", "Everything at the values of the day the trade was made: was it fair when it was struck? Trades before October 2026 use the model's rankings from that day (marked estimated, and even within 25%)."],
+    ["day", "On the day", "Everything at the values of the day the trade was made: was it fair when it was struck? Trades before October 2026 use the model's rankings from that day (marked estimated)."],
   ];
   const involves = (tr, rid) => tr.sides.some((sd) => sd.roster_id === rid);
   const sideOf = (tr, rid) => tr.sides.findIndex((sd) => sd.roster_id === rid);
@@ -1331,8 +1331,7 @@
       tr.sides.forEach((sd, i) => {
         const byFrom = new Map();
         for (const a of sd.got) if (a.k !== "faab" && a.from != null) byFrom.set(a.from, [...(byFrom.get(a.from) || []), assetVal(a, view)]);
-        // pieces below zero (a player who cost his team points) are taken off the packaged rest
-        for (const [j, vs] of byFrom) pk.set(`${j}>${i}`, pkgSum(vs.filter((v) => v > 0)) + vs.filter((v) => v < 0).reduce((x, v) => x + v, 0));
+        for (const [j, vs] of byFrom) pk.set(`${j}>${i}`, pkgSum(vs));
       });
       const sumBy = (f) => [...pk].reduce((x, [k, v]) => x + (f(k.split(">").map(Number)) ? v : 0), 0);
       const sides = tr.sides.map((sd, i) => {
@@ -1340,8 +1339,7 @@
         return { got, gave, net: got - gave };
       });
       const big = Math.max(1, ...sides.map((x) => x.got));
-      const band = view === "day" && tr.day?.est ? FAIR_EST : FAIR;
-      const even = sides.every((x) => Math.abs(x.net) <= band * big);
+      const even = sides.every((x) => Math.abs(x.net) <= FAIR * big);
       const best = sides.reduce((b, x, i) => (x.net > sides[b].net ? i : b), 0);
       res = { sides, even, winner: even ? null : best, margin: sides[best].net };
     }
@@ -1462,7 +1460,7 @@
       const evenN = list.filter((tr) => judge(tr, view).even).length;
       summary = board([
         { v: list.length, l: "Trades" },
-        { v: pct(evenN / list.length), l: view === "day" ? "Even (within 10%, estimates 25%)" : "Even (within 10%)" },
+        { v: pct(evenN / list.length), l: "Even (within 10%)" },
         { v: list.filter((tr) => !judge(tr, view).even).length, l: "Lopsided" },
       ]);
     }
@@ -1484,12 +1482,12 @@
       ${summary}
       <div class="tlist">${list.map((tr) => tradeCard(tr, tid, view)).join("") || empty}</div>
       ${how("How past trades are judged", [
-        `<b>Results so far</b> counts what each team actually got out of the deal. For each player: what his starts added to that team's lineup after the trade, compared with the player he kept on the bench (the backup with the best average so far that season, at his position or, for a flex player, any flex position; a replacement-level starter if the bench had nobody that good), turned into value at the rate the model uses. Starts in winners-bracket games count double, and starts in the champion's title run triple (marked "Title"). A player who started over better options can bank less than nothing.`,
+        `<b>Results so far</b> counts what each team actually got out of the deal. For each player: what his starts added to that team's lineup after the trade, compared with the player he kept on the bench (the backup with the best average so far that season, at his position or, for a flex player, any flex position; a replacement-level starter if the bench had nobody that good), turned into value at the rate the model uses. Starts in winners-bracket games count double ("Title" marks a champion's title run). Banked points are shrunk toward zero over a player's first few starts, since one week's bench comparison is noisy; a player can bank less than nothing, though he never counts below zero overall.`,
         `Then what he's still worth: today's value while he's on the team. If the team traded him on, he's worth his share of what that later trade brought back (and so on down the chain), so a player flipped for a star gets credit for the star. A dropped player brings nothing back. A player who retires keeps what he banked, so trading for an aging star isn't marked as a loss once he's done.`,
         `A team's record is its cards' verdicts. Its net value (above, and on the Managers tab) counts a player who was traded on at his value when he left (estimated, like old trades, before October 2026), not at what the later trade brought back, so adding up the trades counts each later trade once.`,
-        `<b>Today's value</b> counts everything at today's values, wherever the players are now; a pick shows the player taken with it. <b>On the day</b> uses the values saved on the day of the trade, which shows whether the deal was fair when it was made. Values have been saved daily since October 2026; for older trades the model is re-run with only the data that existed that day, and each player gets the value of his rank that day on today's scale. Those estimates are rough, so such a trade counts as even within 25%, and one with a player the model couldn't value that day isn't judged at all. Picks in older trades use the average value of picks in that round, or the slot's value once the draft order was set.`,
+        `<b>Today's value</b> counts everything at today's values, wherever the players are now; a pick shows the player taken with it. <b>On the day</b> uses the values saved on the day of the trade, which shows whether the deal was fair when it was made. Values have been saved daily since October 2026; for older trades the model is re-run with only the data that existed that day, and each player gets the value of his rank that day on today's scale. Checked against the days that do have saved values, these estimates rank players almost exactly as the real values do and reached the same verdict on 10 of 10 trades. A trade with a player the model couldn't value that day isn't judged. Picks in older trades use the average value of picks in that round, or the slot's value once the draft order was set.`,
         `Draft picks: a pick a team used counts as the player it took. A pick a team passed on before the draft counts as what it was traded for, or else at what that slot turned out to be worth (players taken within three picks of it), since another team made the choice. A pick not yet used counts at its pick value.`,
-        `Each side's haul is combined as in the trade lab: two equal pieces count as ${f1(Math.pow(2, 1 / pkgP()))} of one, and in a three-team trade each pair of teams is packaged separately. A trade is even when every side is within 10%. FAAB is shown but not valued; FAAB-for-FAAB swaps aren't listed. A trade the commissioner undid isn't counted. A player who started over better bench options can count below zero; his banked points are shrunk toward zero over his first few starts, since one week's comparison is noisy.`,
+        `Each side's haul is combined as in the trade lab: two equal pieces count as ${f1(Math.pow(2, 1 / pkgP()))} of one, and in a three-team trade each pair of teams is packaged separately. A trade is even when every side is within 10%. FAAB is shown but not valued; FAAB-for-FAAB swaps aren't listed. A trade the commissioner undid isn't counted.`,
       ])}`;
   }
 

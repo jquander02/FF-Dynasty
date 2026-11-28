@@ -52,15 +52,13 @@ def _summary(log: list[dict]) -> tuple[dict, dict]:
 def trades(store: Store) -> dict:
     from . import owners
     base_opts = dict(owners.OPTS)
-    base_consts = (owners.BANK_SHRINK, owners.PLAYOFF_WEIGHT, owners.TITLE_WEIGHT)
+    base_consts = (owners.BANK_SHRINK, owners.PLAYOFF_WEIGHT)
     variants = [
         ("baseline", {}, None),
         ("vs replacement, not the displaced bench player", {"displaced": False}, None),
-        ("no playoff / title weights", {}, ("PLAYOFF_WEIGHT", 1.0, "TITLE_WEIGHT", 1.0)),
-        ("no title x3 (playoffs x2 only)", {}, ("TITLE_WEIGHT", 2.0)),
+        ("no playoff weight", {}, ("PLAYOFF_WEIGHT", 1.0)),
         ("no shrink of banked points", {}, ("BANK_SHRINK", 0)),
         ("no trade trees (value when he left)", {"trees": False}, None),
-        ("pieces floored at 0 (unsigned)", {"signed": False}, None),
         ("plain sum (no package discount)", {"p": 1.0}, None),
     ]
     out = {}
@@ -74,7 +72,7 @@ def trades(store: Store) -> dict:
             tr, tot = _summary(owners.trade_log(store))
         finally:
             owners.OPTS.update(base_opts)
-            owners.BANK_SHRINK, owners.PLAYOFF_WEIGHT, owners.TITLE_WEIGHT = base_consts
+            owners.BANK_SHRINK, owners.PLAYOFF_WEIGHT = base_consts
         if base is None:
             base = (tr, tot)
             out[name] = {"trades": len(tr), "mean_abs_net": round(statistics.mean(
@@ -184,7 +182,7 @@ def dayscale(store: Store) -> dict:
         big = max(vals + [1])
         v_real = tr["day"]["winner"] if not tr["day"]["even"] else None
         n += 1
-        for band, key in ((owners.FAIR_EST, "agree_band_25"), (owners.FAIR, "agree_band_10")):
+        for band, key in ((0.25, "agree_band_25"), (owners.FAIR, "agree_band_10")):
             v_est = None if abs(net) <= band * big else (0 if net > 0 else 1)
             agree[key] = agree.get(key, 0) + (v_est == v_real)
     out["snapshot_trades"] = {"judged": n, **agree}

@@ -75,12 +75,10 @@ def _package(values: list[float], p: float | None = None) -> float:
 
 
 PLAYOFF_WEIGHT = 2.0   # a start in the winners' bracket counts double
-TITLE_WEIGHT = 3.0     # ... and triple in the champion's own playoff run
 BANK_SHRINK = 6        # banked points are shrunk toward 0 by this many starts' worth
 # Switches for the ablation study (dynasty/ablation.py); the defaults are what the app uses.
 OPTS = {"displaced": True,   # starts vs the bench player kept out (False: vs a replacement starter)
         "trees": True,       # a player traded on is worth his share of what came back (False: his value then)
-        "signed": True,      # a haul's pieces can be below zero (False: each piece floored at 0)
         "p": None,           # package exponent override
         "capture": None}     # a dict to receive internals (ablation only)
 FLEX_POS = ("RB", "WR", "TE")
@@ -148,13 +146,6 @@ def value_per_point(store: Store) -> float:
 
 
 FAIR = 0.10        # a trade is even when every side is within 10%
-FAIR_EST = 0.25    # ... and within 25% when judged at estimated (model-only) values of the day
-
-
-def _signed_package(vals: list[float], p: float) -> float:
-    """Package value of a haul whose pieces can be below zero (a player who cost his team
-    points): the positive pieces packaged as usual, less the negative ones."""
-    return _package([v for v in vals if v > 0], p) + sum(v for v in vals if v < 0)
 
 
 def _sides_net(sides: list[dict], val, p: float) -> list[tuple[float, float]]:
@@ -168,7 +159,7 @@ def _sides_net(sides: list[dict], val, p: float) -> list[tuple[float, float]]:
             if a["k"] != "faab" and a.get("from") is not None and val(a) is not None:
                 by_from[a["from"]].append(val(a))
         for j, vs in by_from.items():
-            pk[(j, i)] = _signed_package(vs, p)
+            pk[(j, i)] = _package(vs, p)
     return [(sum(v for (j, i2), v in pk.items() if i2 == i), sum(v for (j2, _), v in pk.items() if j2 == i))
             for i in range(n)]
 
@@ -315,7 +306,7 @@ def trade_log(store: Store) -> list[dict]:
             if not st or pos not in repl:
                 continue
             title = bracket_game and champ.get(lid) == rid
-            wgt = TITLE_WEIGHT if title else PLAYOFF_WEIGHT if bracket_game else 1.0
+            wgt = PLAYOFF_WEIGHT if bracket_game else 1.0
             gain = pts - displaced(lid, w, rid, pid, pos)
             starts[(who(lid, rid), pid)].append((season_n[lid], w, gain, wgt, season_n[lid] if title else None))
     if OPTS.get("capture") is not None:    # for dynasty.ablation
@@ -415,10 +406,8 @@ def trade_log(store: Store) -> list[dict]:
         else:
             remain = once = val.get(pid, 0.0)
         res["remain"] = round(remain)
-        res["value"] = round(banked + remain)     # can be below 0: he cost the team points
-        res["once"] = round(banked + once)
-        if not OPTS["signed"]:
-            res["value"], res["once"] = max(0, res["value"]), max(0, res["once"])
+        res["value"] = max(0, round(banked + remain))
+        res["once"] = max(0, round(banked + once))
         return res
 
     def pick_left(fr, key, since_ms):
@@ -573,7 +562,7 @@ def trade_log(store: Store) -> list[dict]:
             for i, sd in enumerate(sides):
                 sd["day_got"], sd["day_gave"] = round(dn[i][0]), round(dn[i][1])
                 sd["day_net"] = sd["day_got"] - sd["day_gave"]
-            rec["day"].update(_verdict(dn, FAIR_EST if rec["day"]["est"] else FAIR))
+            rec["day"].update(_verdict(dn, FAIR))
     store.snapshot("package_fit", fit)
     return out
 

@@ -122,17 +122,6 @@ class TradeMathTest(unittest.TestCase):
         nets = owners._sides_net(sides, lambda a: a["value"], 1.3)
         self.assertAlmostEqual(sum(g - v for g, v in nets), 0.0, places=6)
 
-    def test_estimated_band_is_wider(self):
-        from dynasty import owners
-        nets = [(1000.0, 820.0), (820.0, 1000.0)]
-        self.assertFalse(owners._verdict(nets, owners.FAIR)["even"])
-        self.assertTrue(owners._verdict(nets, owners.FAIR_EST)["even"])
-
-    def test_signed_package(self):
-        from dynasty import owners
-        self.assertAlmostEqual(owners._signed_package([1000.0, -200.0], 1.3), 800.0)
-
-
 class SecondAuditTest(unittest.TestCase):
     def test_shift_to_next_season(self):
         proj = {"vet": {"ppg_ros": 10.0, "ppg_y1": 12.0, "ppg_y2": 11.0, "ppg_y3": 10.0},

@@ -284,7 +284,7 @@ class Phase4PipelineTest(Phase3PipelineTest):
         self.assertEqual(jj["starts"], 1)
         self.assertAlmostEqual(jj["banked_pts"], (25.0 - 18.0) / (1 + owners.BANK_SHRINK), places=1)   # not 25 - replacement
 
-    def test_title_run_counts_triple(self):
+    def test_title_run_counts_double_and_badged(self):
         lid = self._jefferson([("6794", 15, 20.0, 1), ("6794", 16, 20.0, 1)])
         self.store.conn.execute("DELETE FROM matchup_player WHERE is_starter=0")
         self.store.upsert("bracket", [{"league_id": lid, "bracket": "winners", "round": 1, "matchup": 1,
@@ -300,7 +300,7 @@ class Phase4PipelineTest(Phase3PipelineTest):
         proj = self.q("SELECT MAX(repl_ppg) r FROM player_projection WHERE position='WR'")
         if proj and proj[0]["r"]:
             wr = proj[0]["r"]
-        self.assertAlmostEqual(jj["banked_pts"], round(2 * owners.TITLE_WEIGHT * (20 - wr) * 2 / (2 + owners.BANK_SHRINK), 1), places=1)
+        self.assertAlmostEqual(jj["banked_pts"], round(2 * owners.PLAYOFF_WEIGHT * (20 - wr) * 2 / (2 + owners.BANK_SHRINK), 1), places=1)
         self.assertEqual(jj["titles"], [2026])
 
     def test_trade_tree(self):

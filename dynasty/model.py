@@ -59,10 +59,6 @@ class ModelConfig:
     regress_games: float = 2.0            # pseudo-games at the position's average PPG (pulls extremes in)
     late_weight: float = 0.0              # weight on the last 6 games of the latest season (tested: no help)
     inseason_weight: float = 1.0          # extra weight on this season's games while it's in progress (tested: 1.0 best)
-    backup_regress: bool = False          # thin veteran samples regress toward backup level (tested 2026-11: slightly worse)
-    vet_play_share: bool = False          # veterans under 10 games use their own playing time (tested 2026-11: rank corr .595 -> .588)
-    backup_regress_pos: tuple = ()        # ... for these positions only (e.g. ("QB",))
-    vet_play_share_pos: tuple = ()        # ... for these positions only
     use_ranges: bool = False              # value from real outcome ranges (fit_outcome_ranges) when available
     td_regress: float = 0.0               # share of touchdowns above/below expectation removed from PPG (tested: no help)
     learned_current: bool = True          # learned corrections for this season's PPG and games (learned.py)
@@ -393,13 +389,6 @@ def project(players: list[dict], seasons: list[dict], curves: dict, prior: dict,
         if current - 1 <= srow["season"] <= current and srow["games"] >= 6 and srow["position"] in POSITIONS:
             pool[srow["position"]].append(srow["ppg"])
     pos_mean = {k: sum(v) / len(v) for k, v in pool.items() if v}
-    # backup level: mean of the bottom 40% of regular contributors. Veterans with little playing
-    # time regress toward it rather than toward the typical starter (a backup QB's two relief
-    # games say little, and what they say is "backup")
-    pos_low = {}
-    for k, v in pool.items():
-        v = sorted(v)[:max(1, int(len(v) * 0.4))]
-        pos_low[k] = sum(v) / len(v)
     # the current season hasn't started (offseason after the league renewed): it isn't a season
     # of missed games
     current_started = any(srow["season"] == current for srow in seasons)
@@ -486,8 +475,6 @@ def project(players: list[dict], seasons: list[dict], curves: dict, prior: dict,
         pw = pc.prior_games * (1.0 if young else pc.vet_prior_share)
         rw = pc.regress_games if den > 0 else 0.0
         target = pos_mean.get(pos, prior_ppg)
-        if (cfg.backup_regress or pos in cfg.backup_regress_pos) and not young and pos in pos_low and target:
-            target = pos_low[pos] + (target - pos_low[pos]) * min(1.0, den / cfg.season_games)
         talent = (num + pw * prior_ppg + rw * target) / (den + pw + rw) if (den + pw + rw) else 0.0
 
         def growth(n_from: int, n_to: int) -> float:
@@ -531,7 +518,7 @@ def project(players: list[dict], seasons: list[dict], curves: dict, prior: dict,
 def availability(v: dict, offset: int, share: dict, cfg: ModelConfig) -> float:
     """Share of games a player is expected to play. Young players with little NFL history play as
     often as their draft range typically does (busts and depth players play less)."""
-    if cfg.play_from_history and v.get("play_share") is not None and (v["games_history"] >= 10 or ((cfg.vet_play_share or v["position"] in cfg.vet_play_share_pos) and v["nfl_year"] > 3)):
+    if cfg.play_from_history and v.get("play_share") is not None and v["games_history"] >= 10:
         return min(cfg.availability, v["play_share"]) if cfg.play_cap else v["play_share"]
     if not cfg.prior_per_game or v["nfl_year"] > 3 or v["games_history"] >= 10:
         return cfg.availability

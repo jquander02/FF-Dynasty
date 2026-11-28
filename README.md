@@ -62,10 +62,11 @@ Everything is open to anyone with the link (there is no PIN).
   with the best PPG so far that season and at least replacement level: same position first,
   then any flex position for a RB/WR/TE; else a replacement-level starter), at the median
   value-per-point of the 200 most valuable players, shrunk toward zero by 6 starts' worth
-  (one week's bench comparison is noisy). Starts in winners-bracket title-path games count
-  double and in the champion's title run triple (a "Title" badge); banked can be negative, and
-  a side's haul is its positive pieces packaged less any negative ones. A trade the commissioner
-  undid soon after (a commissioner move putting most of its players back) isn't counted, and a
+  (fitted: per-start gains hold up only weakly between a player's odd and even starts).
+  Starts in winners-bracket title-path games count double (a "Title" badge marks the
+  champion's run); banked can be negative but an asset never counts below 0. A trade the
+  commissioner undid soon after (a commissioner move putting most of its players back) isn't
+  counted, and a
   player the commissioner moved away brings nothing back. A trade's week is when it went
   through, not when it was proposed.
   What's left: today's value while he's on the team; if the team traded him on, his share of
@@ -75,7 +76,7 @@ Everything is open to anyone with the link (there is no PIN).
   player traded on counts at his value when he left, so each later trade is counted once. On the day: trades since daily values began
   (October 2026) use that day's values; older ones re-run the model with only the data that
   existed that day (`dynasty/dayvalues.py`, table `model_value_asof`) and give each player the
-  value of his rank that day on the oldest snapshot's scale (marked estimated, even within 25%,
+  value of his rank that day on the oldest snapshot's scale (marked estimated,
   and not judged at all when the model had no value for a player that day); their picks use the
   oldest pick values for that year and round, or the slot's once the draft order was set. A
   toggle switches every card between Results so far, Today's value and On the day. A pick the
@@ -178,8 +179,8 @@ Tables: `player_week`, `player_season`, `age_curve`, `draft_prior`, `player_proj
 ## Windows, draft odds and pick values (phase 3)
 
 - **Team strength:** each roster's best starting lineup by projected points per game, for the
-  rest of this season (an injured player counts by his chance of playing: 85% for Out, 30% on
-  IR, times what he'd add to the healthy lineup), next
+  rest of this season (a player out now counts at 55%, the share such players delivered over
+  the following weeks in 2020-24, times what he'd add to the healthy lineup), next
   season, and two seasons out.
   Labels: *Dynasty power* (top third now and later), *Win now*, *Rising*, *Rebuild*, *Middle*.
 - **Draft odds:** the rest of the regular season is simulated 10,000 times on Sleeper's real
@@ -262,8 +263,11 @@ Tables: `owner_profile`, `trade_review`, `trade_suggestion`.
   within three hours of a kickoff.
 - **Season simulation inputs:** every rostered player (IR included, so returns count) for each
   remaining week: points if he plays and the chance he plays. For weeks after this one, a
-  player Sleeper projects still only plays with his expected share of games (injuries happen);
-  one listed Out this week is 0.6 as likely to play next week, and one on IR has no floor.
+  player delivers a fitted share of his Sleeper projection (0.90 one week ahead, falling to
+  0.77 eight weeks ahead: injuries along the way), and one out now (Out, IR, PUP, suspended)
+  the much lower share players out at the time delivered (0.29 next week, rising to 0.52).
+  Fitted on Sleeper's 2020-24 projections against later weeks' results, byes left out; this
+  beat both no adjustment and each player's own games share.
 - **Waivers:** for every team and free agent, the points he adds to that team's best lineup in
   each remaining week (regular-season weeks by how much the team still has to play for: a team
   that's out gains little now; playoff weeks by its chance of still being alive that round, and
@@ -412,10 +416,21 @@ Run tests with `python -m unittest discover -s tests`.
 - nflverse datasets that aren't published yet (common early in a season) are skipped with a
   warning and retried next run.
 - Rookie-draft lottery settings aren't exposed until the 2027 draft is created.
-- Tested in the November 2026 audit and kept as is, because the backtest got worse: wider
+- **Component study (Nov 28, 2026)** — each piece switched off in turn (`backtest`, `python -m
+  dynasty.ablation`, the manual Analysis workflow). Model: every remaining setting earns its keep
+  on the 2015-24 backtest (turning any off worsens next-season error, value ranking or both);
+  learned current-season corrections beat the hand model by 1-4%. Trade grading has no ground
+  truth, so the study measures how much each piece moves verdicts: the title-run x3 weight
+  (0 of 72 verdicts) and letting pieces go below zero (0 of 72) were removed as complexity for
+  no effect, and the 25% band for estimated values was dropped (on days with real values the
+  estimates matched 10 of 10 verdicts at 10%, rank correlation .97). The bench-player baseline
+  (moves 10 verdicts; its adjustment repeats between a player's odd and even starts, r .33, so
+  it's real), the start shrink (sized from that reliability) and the package discount stay.
+- Tested in the November 2026 audit and not used, because the backtest got worse: wider
   value ranges for developmental players (rank correlation .595 -> .567), veterans' own playing
-  time under 10 games (.595 -> .588), regressing thin samples toward backup level, and looser
-  age-curve survival rules (projections biased low). The flags stay in `ModelConfig`.
+  time under 10 games (.595 -> .588, also for QBs alone), regressing thin samples toward backup
+  level (also for QBs alone), and looser age-curve survival rules (projections biased low).
+  The first and last remain settings in `ModelConfig`; the other two were removed.
 - The model's settings were tuned on seasons through 2025, so the backtest is in-sample; it
   prints error by season and a separate out-of-sample line that fills in from 2026 on.
 
