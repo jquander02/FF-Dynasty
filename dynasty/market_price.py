@@ -10,7 +10,8 @@ v_i is FantasyCalc's value (a generic pick of that round for picks), m_i a multi
 managers pay more or less for than FantasyCalc says, P = 1.53. Held out by league, this prices
 real trades better than anything else tried (mean squared log gap 0.090, vs 0.133 for the app's
 own values with P = 1.3); FantasyCalc's values come from real trades, which is why they price
-trades best. This is about acceptance, not who wins: winning is judged on the app's values.
+trades best. This is about acceptance, not who wins: the trade verdict judges that, on player values with
+the app's packaging, lineup and roster effects.
 
 The verdict bands are where real accepted trades fall: half are within 0.17 in log ratio
 (about 19%), 80% within 0.35 (about 42%), and only 10% beyond 0.47 (about 60%).

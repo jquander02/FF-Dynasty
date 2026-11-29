@@ -429,7 +429,8 @@ def tier_value(table: dict, season: str, rnd: int, slot: int, n: int) -> float |
 
 
 def build(store: Store, weights: dict | None = None) -> dict:
-    w = {"model": 0.6, "fantasycalc": 0.3, "dynastyprocess": 0.1}
+    from .values import DEFAULT_WEIGHTS
+    w = dict(DEFAULT_WEIGHTS)
     w.update(weights or {})
     lg = store.query("SELECT * FROM league_season WHERE is_current=1")[0]
     lid, season = lg["league_id"], int(lg["season"])
@@ -552,8 +553,12 @@ def build(store: Store, weights: dict | None = None) -> dict:
         if dp is not None:
             parts.append((w["dynastyprocess"], dp * k_dp))
             detail["dp"] = dp * k_dp
+        parts = [(a, b) for a, b in parts if a > 0]
         tot = sum(a for a, _ in parts)
-        return (sum(a * b for a, b in parts) / tot if tot else 0.0), detail
+        if not tot:   # none of the weighted sources prices this pick: DynastyProcess, then the model
+            v = detail.get("dp", detail.get("model", 0.0))
+            return v, detail
+        return sum(a * b for a, b in parts) / tot, detail
 
     rows = []
     first = int(seasons[0]) if seasons else season + 1

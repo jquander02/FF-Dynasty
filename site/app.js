@@ -452,7 +452,7 @@
         `When Sleeper hasn't projected a player or a week yet, the app falls back to its own model: rest-of-season points per game, nudged by the betting-line total for his team's game. A backup quarterback gets 8% of his per-game number and a player with no games yet this season 5%, the rates seen in past seasons. A single week is mostly noise: a 12-point projection lands anywhere from about 3 to 21.`,
         `Under each projection is the player's likely range: in past seasons a player scored below the first number in about 1 game in 10 and above the second in about 1 in 10. A player who might not play (questionable or worse) has a floor of 0. When you're favored, a high floor matters more; as an underdog, a high ceiling does. Team scores show the range most weeks fall into.`,
         `Win odds assume each player's score varies around his projection by the amount seen in past games. Points already scored count as final; games in progress count what's scored plus the unplayed share. Players whose games have started are locked, as on Sleeper.`,
-        `Waiver adds: the points a player would add to this team's best lineup in each remaining week (playoff weeks weighted by playoff odds), plus his model value beyond this season. The bid pays only for his edge over the next-best free agent, since that one costs nothing: a share of remaining FAAB that grows with the edge, kept just above what the most interested rival should pay. Injury news updates each morning; scores update every two hours on game days.`,
+        `Waiver adds: the points a player would add to this team's best lineup in each remaining week (playoff weeks weighted by playoff odds), plus his value beyond this season (the model's future points, scaled to where the market rates him). The bid pays only for his edge over the next-best free agent, since that one costs nothing: a share of remaining FAAB that grows with the edge, kept just above what the most interested rival should pay. Injury news updates each morning; scores update every two hours on game days.`,
       ])}`;
   }
 
@@ -559,9 +559,9 @@
       </div>
       <div id="val-list">${valuesList()}</div>
       ${how("How values work", [
-        `Each value blends three views: 60% this app's projection model, 30% FantasyCalc (built from real trades) and 10% DynastyProcess, all on FantasyCalc's scale.`,
+        `Values are the market's: FantasyCalc (built from real trades), or DynastyProcess on FantasyCalc's scale for a player FantasyCalc doesn't list. On thousands of real trades in leagues like this one, the market priced trades and picked their winners better than any mix with this app's model.`,
         `The model projects points per game in this league's scoring for the rest of this season and the next three, adjusts for age and draft capital, and counts the expected points above a replacement-level starter.`,
-        `<i>Model likes</i> means the model rates a player at least 25% above the market: a possible buy. <i>Market likes</i> is the reverse: a possible sell.`,
+        `The model's own value is shown beside the market's, for information. <i>Model likes</i> means it rates a player at least 25% above the market, <i>Market likes</i> the reverse. On past trades the market has been the better guide, so treat these as a prompt to look closer, not a buy or sell signal.`,
       ])}`;
   }
 
@@ -611,7 +611,7 @@
       </div>
       ${how("How pick slots and values work", [
         `The slot is the projected pick. Next year's order comes from simulating the rest of this season and the playoffs: non-playoff teams pick by worst record, then playoff teams by finish, champion last. That rule matches 10 of 12 slots in this league's 2026 draft. Later drafts use projected team strength.`,
-        `Value is 60% what this league's past rookie picks are worth today at each spot, 40% market pick values, averaged over every slot the pick could land in.`,
+        `Value is the market's pick value at each spot (FantasyCalc, else DynastyProcess), averaged over every slot the pick could land in.`,
       ])}`;
   }
 
@@ -1038,7 +1038,7 @@
   function tradeResult(A, B) {
     const ev = evaluateTrade(A.roster_id, B.roster_id);
     const big = Math.max(ev.giveAdj, ev.getAdj, 1);
-    const verdict = ev.verdict === "fair" ? "Even by this app's values" : ev.verdict === "win" ? `${esc(A.team)} wins by ${fmt(ev.diff)}` : `${esc(B.team)} wins by ${fmt(-ev.diff)}`;
+    const verdict = ev.verdict === "fair" ? "Even by value" : ev.verdict === "win" ? `${esc(A.team)} wins by ${fmt(ev.diff)}` : `${esc(B.team)} wins by ${fmt(-ev.diff)}`;
     const closed = D.meta?.trades_count_now === false;
     const buying = (t) => !closed && (["Dynasty power", "Win now"].includes(t.window) || (t.p_playoffs || 0) >= 0.4);
     const fit = (t, d) => buying(t)
@@ -1107,8 +1107,8 @@
         </div>`).join("") || `<div class="empty">No fair deals found${A ? " for this team" : ""}.</div>`}</div>
       ${selected ? `<button class="tray" type="button" data-totop="1"><span>${esc(A?.team || "Team A")} <b>${fmt(pkgValue([...state.give].map(assetValue)))}</b>, ${esc(B?.team || "Team B")} <b>${fmt(pkgValue([...state.get].map(assetValue)))}</b></span><span>${A && B ? "See result" : "Choose teams"}</span></button>` : ""}
       ${how("How trades are judged", [
-        `A package is worth less than the sum of its parts, because only so many players start: two equal players count as ${f1(Math.pow(2, 1 / pkgP()))} of one. ${(D.meta?.package?.trades || 0) >= (D.meta?.package?.needed || 30) ? `That rate is fitted to this league's own trades (${D.meta.package.trades} with two or more pieces on a side, at the values of their day).` : `Once this league has ${D.meta?.package?.needed || 30} trades with two or more pieces on a side made since daily values began (${D.meta?.package?.trades || 0} so far), the rate is fitted to them.`} A trade is even within 10% by this app's values. A side that ends up over the roster limit loses the value of the players it would have to cut; suggested trades count that too.`,
-        `<b>Would they accept?</b> prices the trade the way real managers do. It was fitted on 619 real trades from Sleeper dynasty leagues like this one (1 QB, 10 to 14 teams) and checked by an independent review: FantasyCalc values (which are built from real trades), a 2028 1st worth about a third more than FantasyCalc says, QBs 10% more and RBs 8% less, and two equal pieces counting as ${f1(Math.pow(2, 1 / (D.meta?.market?.p || 1.53)))} of one. Half of real trades are within about 19% by this measure and 80% within about 42%. It's about whether a deal gets accepted; the verdict above says who comes out ahead by this app's values. Suggested trades are ones the market check calls even or fair that don't cost you by this app's values.`,
+        `A package is worth less than the sum of its parts, because only so many players start: two equal players count as ${f1(Math.pow(2, 1 / pkgP()))} of one. ${(D.meta?.package?.trades || 0) >= (D.meta?.package?.needed || 30) ? `That rate is fitted to this league's own trades (${D.meta.package.trades} with two or more pieces on a side, at the values of their day).` : `Once this league has ${D.meta?.package?.needed || 30} trades with two or more pieces on a side made since daily values began (${D.meta?.package?.trades || 0} so far), the rate is fitted to them.`} A trade is even within 10% by value. A side that ends up over the roster limit loses the value of the players it would have to cut; suggested trades count that too.`,
+        `<b>Would they accept?</b> prices the trade the way real managers do. It was fitted on 619 real trades from Sleeper dynasty leagues like this one (1 QB, 10 to 14 teams) and checked by an independent review: FantasyCalc values (which are built from real trades), a 2028 1st worth about a third more than FantasyCalc says, QBs 10% more and RBs 8% less, and two equal pieces counting as ${f1(Math.pow(2, 1 / (D.meta?.market?.p || 1.53)))} of one. Half of real trades are within about 19% by this measure and 80% within about 42%. It's about whether a deal gets accepted; the verdict above says who comes out ahead at today's values, with this app's packaging and roster costs. Suggested trades are ones the market check calls even or fair that don't cost you by value.`,
         `Worth to each team weighs each player's value by when it comes: the part from this season counts by the team's playoff odds (from 0.4 for a team that's out to 1.6 for a lock; nothing once the trade deadline has passed, since a deal then waits for the offseason), later seasons count a little more for rebuilding teams and a little less for teams going for it. Picks are all later value. The same trade can help both teams.`,
         `This-season odds come from ${SIM_N.toLocaleString()} simulated seasons, player by player: each week every player plays or not (byes, injuries), each team starts its best available players, and each starter's score varies around his projection. The trade is applied and the same seasons replayed, so the change in playoff and title odds is the trade's effect.`,
         `Lineup change compares each team's best possible starting lineup before and after, in points per week: now (injured players left out), next season, and in two seasons.`,
@@ -1579,7 +1579,7 @@
     const p = byId[id];
     if (!p) return;
     state.lastFocus = document.activeElement;
-    const parts = [["Projection model", p.model, "model"], ["FantasyCalc", p.fc, "market"], ["DynastyProcess", p.dp, "market"]].filter(([, v]) => v != null);
+    const parts = [["FantasyCalc", p.fc, "market"], ["DynastyProcess", p.dp, "market"], ["Projection model (for information)", p.model, "model"]].filter(([, v]) => v != null);
     const top = Math.max(...parts.map(([, v]) => v), 1);
     const owner = p.owner == null ? "Free agent" : `On ${teamHTML(p.owner)}`;
     const exp = p.exp == null ? "" : p.exp === 0 ? "rookie" : `year ${p.exp + 1}`;

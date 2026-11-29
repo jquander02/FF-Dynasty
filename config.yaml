@@ -13,4 +13,4 @@ owner_leagues: true
 nflverse_extras: [nextgen, pfr_advstats, injuries]
 
 # Dynasty value blend (phase 2): leans on the projection model, uses market values too.
-value_weights: {model: 0.6, fantasycalc: 0.3, dynastyprocess: 0.1}
+value_weights: {model: 0.0, fantasycalc: 1.0, dynastyprocess: 0.0}   # market values; see dynasty/values.py

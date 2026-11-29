@@ -113,6 +113,49 @@ class MarketTest(unittest.TestCase):
         self.assertLess(v["zz"], 0.7 * 5000)
 
 
+class MarketValueTest(unittest.TestCase):
+    W = values.DEFAULT_WEIGHTS
+
+    def test_fallback_chain(self):
+        c = values.combine
+        self.assertEqual(c(5000.0, 4000.0, 9000.0, self.W, True, False), (5000.0, "fantasycalc"))
+        self.assertEqual(c(None, 300.0, 9000.0, self.W, True, False), (300.0, "dynastyprocess"))
+        # on neither complete list: worth nothing, whatever the model says
+        self.assertEqual(c(None, None, 9000.0, self.W, True, False), (0.0, "none"))
+        # no complete market list at all (both down): the model stands in
+        self.assertEqual(c(None, None, 9000.0, self.W, False, False, True, False), (9000.0, "model"))
+        # a stale DynastyProcess isn't a fallback
+        self.assertEqual(c(None, 300.0, 9000.0, self.W, True, False, False, True), (0.0, "none"))
+        # the old blend still works when asked for
+        old = {"model": 0.6, "fantasycalc": 0.3, "dynastyprocess": 0.1}
+        v, src = c(5000.0, 4000.0, 6000.0, old, True, True)
+        self.assertEqual(src, "blend")
+        self.assertAlmostEqual(v, 0.6 * 6000 + 0.3 * 5000 + 0.1 * 4000)
+
+    def test_history_rebased(self):
+        fd, path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        s = Store(path)
+        try:
+            s.conn.executescript(values.SCHEMA)
+            s.upsert("player_value", [
+                {"snapshot_date": "2026-10-01", "player_id": "a", "position": "WR", "value": 7000.0,
+                 "overall_rank": 1, "position_rank": 1, "model_scaled": 9000.0, "fc_value": 6000.0,
+                 "dp_scaled": 5000.0, "model_raw": 50.0},
+                {"snapshot_date": "2026-10-01", "player_id": "b", "position": "WR", "value": 6500.0,
+                 "overall_rank": 2, "position_rank": 2, "model_scaled": 6000.0, "fc_value": 6500.0,
+                 "dp_scaled": 6200.0, "model_raw": 40.0}])
+            s.commit()
+            self.assertEqual(values.rebase_history(s, self.W), 1)
+            v = {r["player_id"]: r for r in s.query("SELECT * FROM player_value WHERE snapshot_date='2026-10-01'")}
+            self.assertEqual((v["a"]["value"], v["b"]["value"]), (6000.0, 6500.0))
+            self.assertEqual((v["b"]["overall_rank"], v["a"]["overall_rank"]), (1, 2))
+            self.assertEqual(values.rebase_history(s, self.W), 0)   # nothing left to change
+        finally:
+            s.close()
+            os.remove(path)
+
+
 class TradeMathTest(unittest.TestCase):
     def test_three_team_trade_nets_to_zero(self):
         from dynasty import owners

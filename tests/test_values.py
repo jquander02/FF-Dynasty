@@ -260,9 +260,10 @@ class ValuePipelineTest(unittest.TestCase):
         out = values.build(self.store)
         self.assertIn("dynastyprocess", out["stale_sources"])
         cmc = {r["player_id"]: r for r in self.q("SELECT * FROM player_value")}["4034"]
-        parts = [(0.6, cmc["model_scaled"]), (0.3, cmc["fc_value"])]
-        parts = [(a, b) for a, b in parts if b is not None]
-        self.assertAlmostEqual(cmc["value"], round(sum(a * b for a, b in parts) / sum(a for a, _ in parts), 1), places=0)
+        # market values: FantasyCalc if it lists him; DynastyProcess is stale, and with no complete
+        # market list in this small fixture the model stands in
+        want = cmc["fc_value"] if cmc["fc_value"] is not None else cmc["model_scaled"]
+        self.assertAlmostEqual(cmc["value"], want, places=0)
 
     def test_custom_weights_market_only(self):
         values.build(self.store, {"model": 0.0, "fantasycalc": 1.0, "dynastyprocess": 0.0})

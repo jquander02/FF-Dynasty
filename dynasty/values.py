@@ -1,12 +1,14 @@
-"""Blends the projection model with market values into one dynasty value per player.
+"""One dynasty value per player: the market's.
 
-All three inputs are put on FantasyCalc's scale by rank: the player ranked Nth by a source
-gets the value FantasyCalc gives its own Nth player. That keeps each source's ordering
-while giving every source the same (trade-shaped, top-heavy) value curve.
+The value is FantasyCalc's (built from real trades). A player FantasyCalc doesn't list gets
+DynastyProcess's value, and only when no complete market list exists at all (both sources down or
+stale) does the projection model's value stand in. DynastyProcess and the model are put on
+FantasyCalc's scale by rank: the player ranked Nth by a source gets the value FantasyCalc gives its
+own Nth player, keeping each source's ordering on the same trade-shaped curve. The model's view
+(model_scaled) is kept beside the value for the app to show.
 
-Default weights (set in config.yaml as value_weights): model 0.6, FantasyCalc 0.3,
-DynastyProcess 0.1. A missing source is dropped and the rest renormalized.
-A model value of 0 (projects below replacement) counts as a real 0, not as missing.
+value_weights in config.yaml can still blend the three (they were model 0.6, FantasyCalc 0.3,
+DynastyProcess 0.1 until November 2026, when real trades showed the market beats any blend).
 """
 
 from __future__ import annotations
@@ -17,7 +19,12 @@ import time
 from .store import Store
 
 log = logging.getLogger(__name__)
-DEFAULT_WEIGHTS = {"model": 0.6, "fantasycalc": 0.3, "dynastyprocess": 0.1}
+# Values are the market's: FantasyCalc, with DynastyProcess (mapped onto FantasyCalc's scale) for
+# players FantasyCalc doesn't list. The model's own view is still kept beside it (model_scaled), and
+# drives projections, lineups and odds, but no longer sets values: on real trades the market both
+# priced trades and picked their winners better than any blend with the model (README "Trade model
+# study"). Weights still work for a blend if ever wanted again.
+DEFAULT_WEIGHTS = {"model": 0.0, "fantasycalc": 1.0, "dynastyprocess": 0.0}
 STALE_DAYS = 21   # a market source whose data is older than this drops out of the blend
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS player_value (
@@ -130,21 +137,14 @@ def build(store: Store, weights: dict | None = None) -> dict:
     # whole value to the model alone and let unsigned backups rank like starters)
     full_fc = len(fc) >= FULL_LIST and w["fantasycalc"] > 0
     full_dp = len(dp_scaled) >= FULL_LIST and w["dynastyprocess"] > 0
+    dp_ok = "dynastyprocess" not in stale
+    any_full = (len(fc) >= FULL_LIST and "fantasycalc" not in stale) or (len(dp_scaled) >= FULL_LIST and dp_ok)
     rows = []
+    mix: dict[str, int] = {}
     for pid in set(model_scaled) | set(fc) | set(dp_scaled):
-        parts = []
-        if pid in model_scaled:
-            parts.append((w["model"], model_scaled[pid]))
-        if pid in fc:
-            parts.append((w["fantasycalc"], fc[pid]))
-        elif full_fc and pid in model_scaled:
-            parts.append((w["fantasycalc"], 0.0))
-        if pid in dp_scaled:
-            parts.append((w["dynastyprocess"], dp_scaled[pid]))
-        elif full_dp and pid in model_scaled:
-            parts.append((w["dynastyprocess"], 0.0))
-        tw = sum(a for a, _ in parts)
-        val = sum(a * b for a, b in parts) / tw if tw else 0.0
+        val, src = combine(fc.get(pid), dp_scaled.get(pid), model_scaled.get(pid), w, full_fc, full_dp,
+                           dp_ok, any_full)
+        mix[src] = mix.get(src, 0) + 1
         rows.append({
             "player_id": pid,
             "position": pos_of.get(pid),
@@ -154,9 +154,22 @@ def build(store: Store, weights: dict | None = None) -> dict:
             "dp_scaled": round(dp_scaled[pid], 1) if pid in dp_scaled else None,
             "model_raw": proj.get(pid, (None, None))[1],
         })
+    _rank_and_write(store, rows, time.strftime("%Y-%m-%d", time.gmtime()))
+    rebased = rebase_history(store, w)
+    return {
+        "valued": len(rows),
+        "with_model": len(model_scaled),
+        "stale_sources": stale or None,
+        "with_fantasycalc": len(fc),
+        "with_dynastyprocess": len(dp_scaled),
+        "value_source": mix,
+        "history_rebased": rebased or None,
+    }
+
+
+def _rank_and_write(store: Store, rows: list[dict], d: str):
     rows.sort(key=lambda r: -r["value"])
     pos_counter: dict[str, int] = {}
-    d = time.strftime("%Y-%m-%d", time.gmtime())
     for i, r in enumerate(rows, 1):
         r["overall_rank"] = i
         pos_counter[r["position"]] = pos_counter.get(r["position"], 0) + 1
@@ -165,10 +178,61 @@ def build(store: Store, weights: dict | None = None) -> dict:
     store.delete("player_value", "snapshot_date=?", (d,))
     store.upsert("player_value", rows)
     store.commit()
-    return {
-        "valued": len(rows),
-        "with_model": len(model_scaled),
-        "stale_sources": stale or None,
-        "with_fantasycalc": len(fc),
-        "with_dynastyprocess": len(dp_scaled),
-    }
+
+
+def rebase_history(store: Store, w: dict) -> int:
+    """Recompute past snapshots' values under today's rule from the parts each one stored
+    (FantasyCalc, DynastyProcess, model), so trends and past-trade grades aren't a mix of rules.
+    Returns how many snapshot days changed."""
+    changed = 0
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    for (d,) in [(r["d"],) for r in store.query("SELECT DISTINCT snapshot_date d FROM player_value WHERE snapshot_date<?",
+                                               (today,))]:
+        old = store.query("SELECT * FROM player_value WHERE snapshot_date=?", (d,))
+        n_fc = sum(1 for r in old if r["fc_value"] is not None)
+        n_dp = sum(1 for r in old if r["dp_scaled"] is not None)
+        full_fc = n_fc >= FULL_LIST and w["fantasycalc"] > 0
+        full_dp = n_dp >= FULL_LIST and w["dynastyprocess"] > 0
+        any_full = n_fc >= FULL_LIST or n_dp >= FULL_LIST
+        rows, diff = [], False
+        for r in old:
+            v, _ = combine(r["fc_value"], r["dp_scaled"], r["model_scaled"], w, full_fc, full_dp, True, any_full)
+            v = round(v, 1)
+            diff = diff or abs(v - (r["value"] or 0.0)) > 0.05
+            rows.append({k: r[k] for k in r.keys()} | {"value": v})
+        if diff:
+            _rank_and_write(store, rows, d)
+            changed += 1
+    return changed
+
+
+def combine(fc_v, dp_v, model_v, w: dict, full_fc: bool, full_dp: bool, dp_ok: bool = True,
+            any_full: bool = True) -> tuple[float, str]:
+    """One player's value and where it came from.
+
+    The weighted sources that list the player are blended (with a 0 for being left off a complete
+    weighted list: a list that long covers everyone anyone would roster). A player none of them
+    list falls back to DynastyProcess, then, only when there's no complete market list at all, to
+    the model; otherwise he's worth nothing to the market."""
+    parts = []
+    if model_v is not None and w["model"] > 0:
+        parts.append((w["model"], model_v))
+    if fc_v is not None and w["fantasycalc"] > 0:
+        parts.append((w["fantasycalc"], fc_v))
+    if dp_v is not None and w["dynastyprocess"] > 0:
+        parts.append((w["dynastyprocess"], dp_v))
+    if parts:
+        names = [n for n, v in (("model", model_v), ("fantasycalc", fc_v), ("dynastyprocess", dp_v))
+                 if v is not None and w[n] > 0]
+        src = names[0] if len(names) == 1 else "blend"
+        if fc_v is None and full_fc:
+            parts.append((w["fantasycalc"], 0.0))
+        if dp_v is None and full_dp:
+            parts.append((w["dynastyprocess"], 0.0))
+        tw = sum(a for a, _ in parts)
+        return (sum(a * b for a, b in parts) / tw if tw else 0.0), src
+    if dp_v is not None and dp_ok:
+        return dp_v, "dynastyprocess"
+    if model_v is not None and not any_full:
+        return model_v, "model"
+    return 0.0, "none"

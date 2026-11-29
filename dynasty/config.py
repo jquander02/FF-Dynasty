@@ -28,7 +28,7 @@ class Config:
     )
     # Blend weights for dynasty value: projection model vs market sources.
     value_weights: dict = field(
-        default_factory=lambda: {"model": 0.6, "fantasycalc": 0.3, "dynastyprocess": 0.1}
+        default_factory=lambda: {"model": 0.0, "fantasycalc": 1.0, "dynastyprocess": 0.0}
     )
 
 

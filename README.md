@@ -123,13 +123,18 @@ reload button at the top fetches the newest refresh. Each screen has a "How this
    agents often sign).
 3. **Market.** FantasyCalc (12-team, 1QB, full PPR dynasty, from real trades) and
    DynastyProcess values, stored daily.
-4. **Blend.** All three are put on FantasyCalc's value scale by rank and blended
-   60% model / 30% FantasyCalc / 10% DynastyProcess. Change the mix in `config.yaml`
-   under `value_weights`. A market source whose data is more than 21 days old (our last pull, or
-   DynastyProcess's FantasyPros scrape date) drops out of the blend until it's fresh. A market
-   list of 300+ players counts as complete: a player it leaves off counts as 0 there (before,
-   his whole value fell to the model, which let unsigned backup QBs rank like starters). A
-   pull with under 70% of the previous one's players is rejected as partial.
+4. **Value.** Since Nov 28, 2026 a player's value is the market's: FantasyCalc's, or for a
+   player FantasyCalc doesn't list, DynastyProcess's mapped onto FantasyCalc's scale by rank.
+   The model's value (on the same scale) is kept beside it for information and only stands in
+   when no complete market list exists (both sources down or stale). Until then values were a
+   60% model / 30% FantasyCalc / 10% DynastyProcess blend; real trades showed the market beats
+   any share of the model (see "Trade model study"). `value_weights` in `config.yaml` still
+   blends them if wanted, and each run re-bases past daily snapshots on the current rule from
+   the parts they stored, so trends and past-trade grades use one rule. A market source whose
+   data is more than 21 days old (our last pull, or DynastyProcess's FantasyPros scrape date)
+   drops out until it's fresh. A market list of 300+ players counts as complete: a player on
+   neither list is worth 0. A pull with under 70% of the previous one's players is rejected as
+   partial.
 
 **Backtest.** `dynasty/backtest.py` reruns the model as of each offseason from 2015 to 2024 using
 only data available then and checks it two ways:
@@ -192,10 +197,9 @@ Tables: `player_week`, `player_season`, `age_curve`, `draft_prior`, `player_proj
   the bracket, its seeds are used (its tiebreaks). Once a season is over,
   this year's draft order is fixed: Sleeper's own when set, else the final standings and bracket.
   Drafts after next use projected strength plus wide noise.
-- **Pick value:** 60% from what this league's past rookie picks are worth now at each
-  overall pick (fitted curve, corrected from the typical pick to the average one, discounted
-  10% per year out), 40% from FantasyCalc and
-  DynastyProcess pick values; averaged over the slot odds.
+- **Pick value:** the market's value of each slot (FantasyCalc, else DynastyProcess on
+  FantasyCalc's scale, else what this league's past rookie picks are worth now at that overall
+  pick, discounted 10% per year out), averaged over the slot odds. Same weights as player values.
 - **Plan (built for every team):** the strategy comes from playoff and title odds this season
   and the team's lineup rank now, next season and in two seasons. Each strategy has a target
   season. Buy targets would start for the team in that season and aren't needed by their own
@@ -272,8 +276,8 @@ Tables: `owner_profile`, `trade_review`, `trade_suggestion`.
   each remaining week (regular-season weeks by how much the team still has to play for: a team
   that's out gains little now; playoff weeks by its chance of still being alive that round, and
   a team with a first-round bye gains nothing in round 1) plus his model value beyond
-  this season, scaled by how far the blended value agrees with the model (a backup the markets
-  don't list isn't a top stash). Bids pay only for the edge over the next-best free agent (lineup gain over the
+  this season, scaled by how far the market's value agrees with the model (a backup the markets
+  don't list isn't a stash). Bids pay only for the edge over the next-best free agent (lineup gain over the
   best other free agent at his position, future value over the best other stash), since that
   one is free: bid = remaining FAAB × edge ÷ (edge + 150), capped at 75%, held to just above
   the most interested rival's worth when that's lower. Drop = the active player whose loss
@@ -428,8 +432,9 @@ Run tests with `python -m unittest discover -s tests`.
     "Would they accept?" line and the finder (`dynasty/market_price.py`).
   - **Outcomes (who wins):** DynastyProcess market value on the day predicted which side came
     out ahead (78% of 2,709 trades 3+ months old) far better than the hand-built model on the
-    day, including on production alone (independent of any value source). That questions the
-    60/30/10 value blend; it is unchanged pending a decision.
+    day, including on production alone (independent of any value source). Values switched to
+    the market (FantasyCalc, DynastyProcess as fallback) the same day; re-check in Jan-Feb 2027
+    once FantasyCalc-era trades have outcomes.
   - Not adopted (failed review or need more data): an outcome "edge" for players whose value
     is falling, a penalty where the model rates a player above the market, position/age/pick
     edges, an offseason P (no FantasyCalc values from an offseason yet).
