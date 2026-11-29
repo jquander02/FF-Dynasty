@@ -994,10 +994,51 @@
     return `<table class="mini odds-change"><thead><tr><th>This season</th><th class="num">Playoffs</th><th class="num">Title</th></tr></thead>
       <tbody>${row(a)}${row(b)}</tbody></table>`;
   }
+  // Market check: how real managers in leagues like this price the trade (dynasty/market_price.py):
+  // FantasyCalc values with fitted multipliers, packaged with exponent P. About acceptance, not
+  // who wins (that's the app's own values above it).
+  function marketValue(k) {
+    const M = D.meta?.market;
+    if (!M) return null;
+    const pk = pickByKey(k);
+    if (pk) {
+      const s = +pk.season, r = +pk.round;
+      let v = M.fc_picks[`${s}-${r}`];
+      if (v == null) {
+        const same = Object.entries(M.fc_picks).filter(([key]) => key.endsWith(`-${r}`)).sort();
+        v = same.length ? same[same.length - 1][1] : 0;
+      }
+      return v * (M.pick_mult[`${s - M.next_draft}-${r}`] || 1);
+    }
+    const p = byId[k] || {};
+    return (p.fc || M.no_fc) * (M.pos_mult[p.pos] || 1);
+  }
+  function marketCheck() {
+    const M = D.meta?.market;
+    if (!M || !state.give.size || !state.get.size) return null;
+    const pk = (keys) => Math.pow([...keys].reduce((x, k) => x + Math.pow(Math.max(0, marketValue(k) || 0), M.p), 0), 1 / M.p);
+    const gets = pk(state.get), gives = pk(state.give);
+    if (!gets || !gives) return null;
+    const r = Math.log(gets / gives), x = Math.abs(r), b = M.bands;
+    const label = x <= b.even ? "even" : x <= b.fair ? "fair" : x <= b.lopsided ? "uneven" : "lopsided";
+    return { r, label, pctMore: Math.exp(x) - 1 };
+  }
+  function marketLine(A, B) {
+    const m = marketCheck();
+    if (!m) return "";
+    const ahead = m.r > 0 ? A : B, behind = m.r > 0 ? B : A;
+    const text = {
+      even: `Priced the way real trades in leagues like this are, it's even: half of real trades are this close or closer. ${esc(B.team)} would likely take it.`,
+      fair: `Priced the way real trades are, ${esc(ahead.team)} gets ${pct(m.pctMore)} more, which is ordinary: 80% of real trades are this close. It could be accepted.`,
+      uneven: `Priced the way real trades are, ${esc(ahead.team)} gets ${pct(m.pctMore)} more. Only 1 real trade in 5 is this far apart, so ${esc(behind.team)} would probably want more.`,
+      lopsided: `Priced the way real trades are, ${esc(ahead.team)} gets ${pct(m.pctMore)} more: further apart than 90% of real trades. ${esc(behind.team)} is unlikely to accept.`,
+    }[m.label];
+    return `<p class="market-check ${m.label}"><b>Would they accept?</b> ${text}</p>`;
+  }
   function tradeResult(A, B) {
     const ev = evaluateTrade(A.roster_id, B.roster_id);
     const big = Math.max(ev.giveAdj, ev.getAdj, 1);
-    const verdict = ev.verdict === "fair" ? "Fair trade" : ev.verdict === "win" ? `${esc(A.team)} wins by ${fmt(ev.diff)}` : `${esc(B.team)} wins by ${fmt(-ev.diff)}`;
+    const verdict = ev.verdict === "fair" ? "Even by this app's values" : ev.verdict === "win" ? `${esc(A.team)} wins by ${fmt(ev.diff)}` : `${esc(B.team)} wins by ${fmt(-ev.diff)}`;
     const closed = D.meta?.trades_count_now === false;
     const buying = (t) => !closed && (["Dynasty power", "Win now"].includes(t.window) || (t.p_playoffs || 0) >= 0.4);
     const fit = (t, d) => buying(t)
@@ -1008,6 +1049,7 @@
     return `
       <div class="group pad" id="trade-result" tabindex="-1">
         <div class="verdict ${ev.verdict}">${verdict}</div>
+        ${marketLine(A, B)}
         <div class="scale">
           <div><b>${fmt(ev.giveAdj)}</b>${esc(A.team)} gives${state.give.size > 1 ? ` (${fmt(ev.giveRaw)} before the package discount)` : ""}<div class="bar"><i style="width:${(ev.giveAdj / big) * 100}%"></i></div></div>
           <div><b>${fmt(ev.getAdj)}</b>${esc(B.team)} gives${state.get.size > 1 ? ` (${fmt(ev.getRaw)} before the package discount)` : ""}<div class="bar"><i style="width:${(ev.getAdj / big) * 100}%"></i></div></div>
@@ -1059,13 +1101,14 @@
             ${A ? "" : `<div class="meta"><span>${teamHTML(f.team)} trades with ${teamHTML(f.partner)}</span></div>`}
             <div>${A ? "Give" : `${esc(teamOf(f.team)?.team)} gives`} <b>${esc(f.give_label)}</b></div>
             <div>${A ? "Get" : `${esc(teamOf(f.partner)?.team)} gives`} <b>${esc(f.get_label)}</b>${A && !B ? ` <span class="muted">from ${teamHTML(f.partner)}</span>` : ""}</div>
-            <div class="meta"><span>${fmt(f.give_value)} for ${fmt(f.get_value)}</span><span>${esc(teamOf(f.team)?.team)} ${change(later(f.my_delta), "later")}</span><span>${esc(teamOf(f.partner)?.team)} ${change(f.partner_buying ? f.their_delta[0] : later(f.their_delta), f.partner_buying ? "now" : "later")}</span></div>
+            <div class="meta"><span>${fmt(f.give_value)} for ${fmt(f.get_value)}</span>${f.market_label ? `<span>Market: ${f.market_label === "even" ? "even" : "fair"}</span>` : ""}<span>${esc(teamOf(f.team)?.team)} ${change(later(f.my_delta), "later")}</span><span>${esc(teamOf(f.partner)?.team)} ${change(f.partner_buying ? f.their_delta[0] : later(f.their_delta), f.partner_buying ? "now" : "later")}</span></div>
           </div>
           <button class="btn" data-load="${esc(f.id)}">Try it</button>
         </div>`).join("") || `<div class="empty">No fair deals found${A ? " for this team" : ""}.</div>`}</div>
       ${selected ? `<button class="tray" type="button" data-totop="1"><span>${esc(A?.team || "Team A")} <b>${fmt(pkgValue([...state.give].map(assetValue)))}</b>, ${esc(B?.team || "Team B")} <b>${fmt(pkgValue([...state.get].map(assetValue)))}</b></span><span>${A && B ? "See result" : "Choose teams"}</span></button>` : ""}
       ${how("How trades are judged", [
-        `A package is worth less than the sum of its parts, because only so many players start: two equal players count as ${f1(Math.pow(2, 1 / pkgP()))} of one. ${(D.meta?.package?.trades || 0) >= (D.meta?.package?.needed || 30) ? `That rate is fitted to this league's own trades (${D.meta.package.trades} with two or more pieces on a side, at the values of their day).` : `Once this league has ${D.meta?.package?.needed || 30} trades with two or more pieces on a side made since daily values began (${D.meta?.package?.trades || 0} so far), the rate is fitted to them.`} A trade is fair within 10%. A side that ends up over the roster limit loses the value of the players it would have to cut; suggested trades count that too.`,
+        `A package is worth less than the sum of its parts, because only so many players start: two equal players count as ${f1(Math.pow(2, 1 / pkgP()))} of one. ${(D.meta?.package?.trades || 0) >= (D.meta?.package?.needed || 30) ? `That rate is fitted to this league's own trades (${D.meta.package.trades} with two or more pieces on a side, at the values of their day).` : `Once this league has ${D.meta?.package?.needed || 30} trades with two or more pieces on a side made since daily values began (${D.meta?.package?.trades || 0} so far), the rate is fitted to them.`} A trade is even within 10% by this app's values. A side that ends up over the roster limit loses the value of the players it would have to cut; suggested trades count that too.`,
+        `<b>Would they accept?</b> prices the trade the way real managers do. It was fitted on 619 real trades from Sleeper dynasty leagues like this one (1 QB, 10 to 14 teams) and checked by an independent review: FantasyCalc values (which are built from real trades), a 2028 1st worth about a third more than FantasyCalc says, QBs 10% more and RBs 8% less, and two equal pieces counting as ${f1(Math.pow(2, 1 / (D.meta?.market?.p || 1.53)))} of one. Half of real trades are within about 19% by this measure and 80% within about 42%. It's about whether a deal gets accepted; the verdict above says who comes out ahead by this app's values. Suggested trades are ones the market check calls even or fair that don't cost you by this app's values.`,
         `Worth to each team weighs each player's value by when it comes: the part from this season counts by the team's playoff odds (from 0.4 for a team that's out to 1.6 for a lock; nothing once the trade deadline has passed, since a deal then waits for the offseason), later seasons count a little more for rebuilding teams and a little less for teams going for it. Picks are all later value. The same trade can help both teams.`,
         `This-season odds come from ${SIM_N.toLocaleString()} simulated seasons, player by player: each week every player plays or not (byes, injuries), each team starts its best available players, and each starter's score varies around his projection. The trade is applied and the same seasons replayed, so the change in playoff and title odds is the trade's effect.`,
         `Lineup change compares each team's best possible starting lineup before and after, in points per week: now (injured players left out), next season, and in two seasons.`,

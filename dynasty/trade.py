@@ -55,6 +55,8 @@ class Ctx:
     names: dict = field(default_factory=dict)       # rid -> team name
     slots: dict = field(default_factory=dict)       # pid -> roster slot (starter, bench, taxi, reserve)
     now_counts: bool = True                         # a trade now would count this season
+    fc_picks: dict = field(default_factory=dict)    # (season, round) -> FantasyCalc generic pick value
+    first_draft: int = 0                            # season of the next rookie draft
 
 
 def load(store: Store) -> Ctx:
@@ -62,8 +64,13 @@ def load(store: Store) -> Ctx:
     lid = lg["league_id"]
     ctx = Ctx(roster_positions=json.loads(lg["roster_positions"] or "[]"))
     ctx.now_counts = trades_count_now(store)
+    from . import market_price
+    ctx.fc_picks = market_price.fc_pick_values(store)
+    ctx.first_draft = market_price.next_draft(store)
     vd = store.query("SELECT MAX(snapshot_date) d FROM player_value")[0]["d"]
-    val = {r["player_id"]: r["value"] for r in store.query("SELECT player_id, value FROM player_value WHERE snapshot_date=?", (vd,))}
+    val, fcv = {}, {}
+    for r in store.query("SELECT player_id, value, fc_value FROM player_value WHERE snapshot_date=?", (vd,)):
+        val[r["player_id"]], fcv[r["player_id"]] = r["value"], r["fc_value"]
     proj = {r["player_id"]: r for r in store.query("SELECT * FROM player_projection")}
     info = {r["player_id"]: dict(r) for r in store.query("SELECT player_id, full_name, position, injury_status FROM player")}
     snap = store.query("SELECT MAX(snapshot_date) d FROM roster_snapshot WHERE league_id=?", (lid,))[0]["d"]
@@ -77,6 +84,7 @@ def load(store: Store) -> Ctx:
             "name": i.get("full_name") or pid,
             "age": p["age"] if p else None,
             "val": val.get(pid, 0.0) or 0.0,
+            "fc": fcv.get(pid),
             "p0": p["ppg_ros"] if p else None, "p1": p["ppg_y1"] if p else None, "p2": p["ppg_y2"] if p else None,
             "hurt": r["slot"] == "reserve" or i.get("injury_status") in OUT_STATUSES,
         }
@@ -146,6 +154,16 @@ def asset_value(ctx: Ctx, a: str) -> float:
     return ctx.picks[a]["value"] if a in ctx.picks else ctx.players.get(a, {}).get("val", 0.0)
 
 
+def market_value(ctx: Ctx, key: str) -> float:
+    """What real managers would price an asset at (dynasty/market_price.py)."""
+    from . import market_price
+    if key in ctx.picks:
+        pk = ctx.picks[key]
+        return market_price.pick_value(ctx.fc_picks, int(pk["season"]), int(pk["round"]), ctx.first_draft)
+    p = ctx.players.get(key, {})
+    return market_price.player_value(p.get("fc"), p.get("pos"))
+
+
 def evaluate(ctx: Ctx, team_a: int, team_b: int, a_gives: list[str], b_gives: list[str],
              base: dict | None = None) -> dict:
     """Assets are player ids or pick keys like '2027-1-4'."""
@@ -166,7 +184,10 @@ def evaluate(ctx: Ctx, team_a: int, team_b: int, a_gives: list[str], b_gives: li
     big = max(adj_a, adj_b, 1.0)
     diff = (adj_b - ca[1]) - (adj_a - cb[1])  # >0: team A comes out ahead
     verdict = "fair" if abs(diff) <= FAIR * big else ("a_wins" if diff > 0 else "b_wins")
+    from . import market_price
+    market = market_price.verdict([market_value(ctx, x) for x in b_gives], [market_value(ctx, x) for x in a_gives])
     return {
+        "market": market,          # from team A's side: would B accept, by how real trades are priced
         "a_gives_value": round(sum(va)), "b_gives_value": round(sum(vb)),
         "a_gives_adj": round(adj_a), "b_gives_adj": round(adj_b),
         "a_net": round(diff), "verdict": verdict,
@@ -200,13 +221,15 @@ def find_trades(store: Store, me: int, max_per_team: int = 3, total: int = 20,
             g_adj = package_value([ctx.players[p]["val"] for p in give])
             for get in theirs:
                 v = asset_value(ctx, get)
-                if not (0.75 * g_adj <= v <= 1.25 * g_adj):
+                if not (0.5 * g_adj <= v <= 2.0 * g_adj):
                     continue
                 if rebuilding and get not in ctx.picks and (ctx.players[get]["age"] or 99) > 25.5:
                     continue  # a rebuilding team wants youth or picks back
                 ev = evaluate(ctx, me, rid, list(give), [get], base)
-                if ev["verdict"] != "fair":
-                    continue  # lopsided offers rarely get accepted
+                if ev["market"]["label"] not in ("even", "fair"):
+                    continue  # priced the way real trades are, it's not one the partner would take
+                if ev["verdict"] == "b_wins":
+                    continue  # ... and by this app's values it mustn't cost us
                 their_now = ev["b_delta"][0]
                 their_future = (ev["b_delta"][1] + ev["b_delta"][2]) / 2
                 if contending and their_now <= 0.3:
@@ -256,6 +279,8 @@ def find_trades(store: Store, me: int, max_per_team: int = 3, total: int = 20,
             "give_value": f["a_gives_adj"], "get_value": f["b_gives_adj"],
             "my_delta": json.dumps(f["a_delta"]), "their_delta": json.dumps(f["b_delta"]),
             "score": f["score"], "partner_buying": int(f["partner_buying"]),
+            "market_label": f["market"]["label"], "market_lr": f["market"]["log_ratio"],
+            "our_net": f["a_net"],
         })
     if write:
         _write(store, rows)

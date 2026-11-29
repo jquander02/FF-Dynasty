@@ -252,6 +252,8 @@ def run(store: Store, site_dir: Path) -> dict[str, int]:
     fit = store.query("SELECT body FROM raw_snapshot WHERE endpoint='package_fit'")
     if fit:   # package exponent fitted to this league's trades (owners.fit_package)
         meta["package"] = json.loads(fit[0]["body"])
+    from . import market_price
+    meta["market"] = market_price.meta(store)   # pricing of trades by real managers (trade lab)
     from .trade import trades_count_now
     meta["trades_count_now"] = trades_count_now(store)   # false past the deadline: trades wait for the offseason
 

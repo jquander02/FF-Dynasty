@@ -416,6 +416,23 @@ Run tests with `python -m unittest discover -s tests`.
 - nflverse datasets that aren't published yet (common early in a season) are skipped with a
   warning and retried next run.
 - Rookie-draft lottery settings aren't exposed until the 2027 draft is created.
+- **Trade model study (Nov 28, 2026)** — real trades collected from Sleeper dynasty leagues
+  like this one (1 QB, 10-14 teams) reachable from league-mates (`dynasty/market_trades.py`;
+  "crawl" mode of the refresh workflow; ~5,500 trades so far) and exported with values on the
+  day (`dynasty/tradeset.py`, site-data `backtest/tradeset.json.gz`). Two independent analyses
+  and a reviewer found:
+  - **Pricing (would they accept?):** FantasyCalc values price real trades best (held-out mean
+    squared log gap 0.099 vs 0.133 for the app's blend, 619 trades on days with values), and
+    best of all with P 1.53 and a few multipliers (2028 1st x1.33, 2028 2nd x1.14, 2027 2nd
+    x1.07, QB x1.10, RB x0.92): 0.090. No roster-spot deduction helps. Used by the trade lab's
+    "Would they accept?" line and the finder (`dynasty/market_price.py`).
+  - **Outcomes (who wins):** DynastyProcess market value on the day predicted which side came
+    out ahead (78% of 2,709 trades 3+ months old) far better than the hand-built model on the
+    day, including on production alone (independent of any value source). That questions the
+    60/30/10 value blend; it is unchanged pending a decision.
+  - Not adopted (failed review or need more data): an outcome "edge" for players whose value
+    is falling, a penalty where the model rates a player above the market, position/age/pick
+    edges, an offseason P (no FantasyCalc values from an offseason yet).
 - **Component study (Nov 28, 2026)** — each piece switched off in turn (`backtest`, `python -m
   dynasty.ablation`, the manual Analysis workflow). Model: every remaining setting earns its keep
   on the 2015-24 backtest (turning any off worsens next-season error, value ranking or both);
