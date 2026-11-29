@@ -149,14 +149,6 @@
     </table></div>`;
   }
 
-  function lean(p) {
-    const mkt = p.fc ?? p.dp ?? p.market;
-    if (p.model == null || mkt == null) return "";
-    const d = (p.model - mkt) / Math.max(mkt, 800);
-    if (d > 0.25) return `<span class="lean model">Model likes</span>`;
-    if (d < -0.25) return `<span class="lean market">Market likes</span>`;
-    return "";
-  }
   const OUT = new Set(["IR", "Out", "PUP", "Sus", "NA", "COV", "DNR"]);
   function chips(p) {
     let out = "";
@@ -303,7 +295,7 @@
       ${groups.map(([pos, list]) => `
         <div><h2>${pos}<span class="count">${list.length}</span></h2><div class="group">
           ${sortPlayers(list, state.rosterSort).map((p) =>
-            playerRow(p, [esc(p.team || "FA"), p.age != null ? `age ${p.age}` : "", exp(p), p.ppg != null ? `${f1(p.ppg)} ppg` : "", p.slot === "starter" ? "starting" : "", lean(p)])
+            playerRow(p, [esc(p.team || "FA"), p.age != null ? `age ${p.age}` : "", exp(p), p.ppg != null ? `${f1(p.ppg)} ppg` : "", p.slot === "starter" ? "starting" : ""])
           ).join("")}
         </div></div>`).join("") || `<div class="empty"><b>Empty roster</b>This team has no players yet.</div>`}
       </div>`;
@@ -449,10 +441,10 @@
       ${v === "matchups" ? weekMatchups(rid) : v === "waivers" ? weekWaivers(rid) : weekLineup(rid)}
       ${how("How this week's numbers work", [
         `Projections are Sleeper's own weekly projections (the ones in the Sleeper app), scored with this league's settings. They already account for matchups, depth charts and injury news; a player ruled out since is set to zero. Byes count zero. They refresh with every update: daily, and every two hours on game days.`,
-        `When Sleeper hasn't projected a player or a week yet, the app falls back to its own model: rest-of-season points per game, nudged by the betting-line total for his team's game. A backup quarterback gets 8% of his per-game number and a player with no games yet this season 5%, the rates seen in past seasons. A single week is mostly noise: a 12-point projection lands anywhere from about 3 to 21.`,
+        `When Sleeper hasn't projected a player or a week yet, the app falls back to his rest-of-season points per game (Sleeper's average for the weeks left, else his average so far), nudged by the betting-line total for his team's game. A backup quarterback gets 8% of his per-game number and a player with no games yet this season 5%, the rates seen in past seasons. A single week is mostly noise: a 12-point projection lands anywhere from about 3 to 21.`,
         `Under each projection is the player's likely range: in past seasons a player scored below the first number in about 1 game in 10 and above the second in about 1 in 10. A player who might not play (questionable or worse) has a floor of 0. When you're favored, a high floor matters more; as an underdog, a high ceiling does. Team scores show the range most weeks fall into.`,
         `Win odds assume each player's score varies around his projection by the amount seen in past games. Points already scored count as final; games in progress count what's scored plus the unplayed share. Players whose games have started are locked, as on Sleeper.`,
-        `Waiver adds: the points a player would add to this team's best lineup in each remaining week (playoff weeks weighted by playoff odds), plus his value beyond this season (the model's future points, scaled to where the market rates him). The bid pays only for his edge over the next-best free agent, since that one costs nothing: a share of remaining FAAB that grows with the edge, kept just above what the most interested rival should pay. Injury news updates each morning; scores update every two hours on game days.`,
+        `Waiver adds: the points a player would add to this team's best lineup in each remaining week (playoff weeks weighted by playoff odds), plus his value beyond this season (the points above replacement his market value implies for the next two seasons). The bid pays only for his edge over the next-best free agent, since that one costs nothing: a share of remaining FAAB that grows with the edge, kept just above what the most interested rival should pay. Injury news updates each morning; scores update every two hours on game days.`,
       ])}`;
   }
 
@@ -539,7 +531,7 @@
     const trend = (t) => (t == null || Math.abs(t) < 50 ? "" : t > 0 ? `<span class="up">▲ ${fmt(t)}</span>` : `<span class="down">▼ ${fmt(-t)}</span>`);
     return `
       <div class="group">${shown.map((p) => playerRow(p,
-        [esc(p.team || "FA"), p.age != null ? `age ${p.age}` : "", teamHTML(p.owner), lean(p)],
+        [esc(p.team || "FA"), p.age != null ? `age ${p.age}` : "", teamHTML(p.owner)],
         { rank: true, sub: `${esc(p.pos)}${p.prank ?? ""} ${trend(p.trend)}` })).join("") || `<div class="empty"><b>No players match</b>Try another filter or clear the search.</div>`}
       </div>
       ${list.length > state.valLimit ? `<div class="controls" style="margin-top:12px"><button class="btn block" data-more="1">Show ${Math.min(100, list.length - state.valLimit)} more</button></div>` : ""}`;
@@ -560,8 +552,7 @@
       <div id="val-list">${valuesList()}</div>
       ${how("How values work", [
         `Values are the market's: FantasyCalc (built from real trades), or DynastyProcess on FantasyCalc's scale for a player FantasyCalc doesn't list. On thousands of real trades in leagues like this one, the market priced trades and picked their winners better than any mix with this app's model.`,
-        `The model projects points per game in this league's scoring for the rest of this season and the next three, adjusts for age and draft capital, and counts the expected points above a replacement-level starter.`,
-        `The model's own value is shown beside the market's, for information. <i>Model likes</i> means it rates a player at least 25% above the market, <i>Market likes</i> the reverse. On past trades the market has been the better guide, so treat these as a prompt to look closer, not a buy or sell signal.`,
+        `Projected points per game: Sleeper's weekly projections for the rest of this season; for later seasons, what players at his market rank and age have scored in the seasons that followed (DynastyProcess's value history since 2020). The app's own projection model was retired in November 2026: in head-to-head tests it was no better than these.`,
       ])}`;
   }
 
@@ -629,7 +620,7 @@
   function planRow(c, lines = []) {
     const p = { ...c, inj: byId[c.id]?.inj, slot: byId[c.id]?.slot };
     const ppg = c.ppg_now != null ? `${f1(c.ppg_now)} → ${f1(c.ppg_2y)} ppg in 2 yrs` : "";
-    return playerRow(p, [esc(c.nfl || "FA"), c.age != null ? `age ${c.age}` : "", ppg, lean({ model: c.model, market: c.market })], { sub: "value" }, lines);
+    return playerRow(p, [esc(c.nfl || "FA"), c.age != null ? `age ${c.age}` : "", ppg], { sub: "value" }, lines);
   }
   const GOAL_CLS = { "Win the title": "g-title", Contend: "g-win", "Aim to contend": "g-win", "Make the playoffs": "g-push",
     "Push or sell": "g-push", Build: "g-build", Develop: "g-build", "Sell and reload": "g-sell", "Sell and collect": "g-sell", Retool: "g-sell" };
@@ -1348,7 +1339,7 @@
   const TRADE_VIEWS = [
     ["total", "Results so far", "What each team got out of the trade: points its new players scored in its starting lineup, plus the value they have left (or had when the team moved them on)."],
     ["today", "Today's value", "Everything each team got, at today's values, wherever those players are now."],
-    ["day", "On the day", "Everything at the values of the day the trade was made: was it fair when it was struck? Trades before October 2026 use the model's rankings from that day (marked estimated)."],
+    ["day", "On the day", "Everything at the values of the day the trade was made: was it fair when it was struck? Trades before October 2026 use DynastyProcess's market rankings from that day (marked estimated)."],
   ];
   const involves = (tr, rid) => tr.sides.some((sd) => sd.roster_id === rid);
   const sideOf = (tr, rid) => tr.sides.findIndex((sd) => sd.roster_id === rid);
@@ -1525,10 +1516,10 @@
       ${summary}
       <div class="tlist">${list.map((tr) => tradeCard(tr, tid, view)).join("") || empty}</div>
       ${how("How past trades are judged", [
-        `<b>Results so far</b> counts what each team actually got out of the deal. For each player: what his starts added to that team's lineup after the trade, compared with the player he kept on the bench (the backup with the best average so far that season, at his position or, for a flex player, any flex position; a replacement-level starter if the bench had nobody that good), turned into value at the rate the model uses. Starts in winners-bracket games count double ("Title" marks a champion's title run). Banked points are shrunk toward zero over a player's first few starts, since one week's bench comparison is noisy; a player can bank less than nothing, though he never counts below zero overall.`,
+        `<b>Results so far</b> counts what each team actually got out of the deal. For each player: what his starts added to that team's lineup after the trade, compared with the player he kept on the bench (the backup with the best average so far that season, at his position or, for a flex player, any flex position; a replacement-level starter if the bench had nobody that good), turned into value at the market's rate per point. Starts in winners-bracket games count double ("Title" marks a champion's title run). Banked points are shrunk toward zero over a player's first few starts, since one week's bench comparison is noisy; a player can bank less than nothing, though he never counts below zero overall.`,
         `Then what he's still worth: today's value while he's on the team. If the team traded him on, he's worth his share of what that later trade brought back (and so on down the chain), so a player flipped for a star gets credit for the star. A dropped player brings nothing back. A player who retires keeps what he banked, so trading for an aging star isn't marked as a loss once he's done.`,
         `A team's record is its cards' verdicts. Its net value (above, and on the Managers tab) counts a player who was traded on at his value when he left (estimated, like old trades, before October 2026), not at what the later trade brought back, so adding up the trades counts each later trade once.`,
-        `<b>Today's value</b> counts everything at today's values, wherever the players are now; a pick shows the player taken with it. <b>On the day</b> uses the values saved on the day of the trade, which shows whether the deal was fair when it was made. Values have been saved daily since October 2026; for older trades the model is re-run with only the data that existed that day, and each player gets the value of his rank that day on today's scale. Checked against the days that do have saved values, these estimates rank players almost exactly as the real values do and reached the same verdict on 10 of 10 trades. A trade with a player the model couldn't value that day isn't judged. Picks in older trades use the average value of picks in that round, or the slot's value once the draft order was set.`,
+        `<b>Today's value</b> counts everything at today's values, wherever the players are now; a pick shows the player taken with it. <b>On the day</b> uses the values saved on the day of the trade, which shows whether the deal was fair when it was made. Values have been saved daily since October 2026; for older trades each player gets the value of his DynastyProcess market rank that day, on today's scale. A trade with a player the market didn't value that day isn't judged. Picks in older trades use the average value of picks in that round, or the slot's value once the draft order was set.`,
         `Draft picks: a pick a team used counts as the player it took. A pick a team passed on before the draft counts as what it was traded for, or else at what that slot turned out to be worth (players taken within three picks of it), since another team made the choice. A pick not yet used counts at its pick value.`,
         `Each side's haul is combined as in the trade lab: two equal pieces count as ${f1(Math.pow(2, 1 / pkgP()))} of one, and in a three-team trade each pair of teams is packaged separately. A trade is even when every side is within 10%. FAAB is shown but not valued; FAAB-for-FAAB swaps aren't listed. A trade the commissioner undid isn't counted.`,
       ])}`;
@@ -1579,7 +1570,7 @@
     const p = byId[id];
     if (!p) return;
     state.lastFocus = document.activeElement;
-    const parts = [["FantasyCalc", p.fc, "market"], ["DynastyProcess", p.dp, "market"], ["Projection model (for information)", p.model, "model"]].filter(([, v]) => v != null);
+    const parts = [["FantasyCalc", p.fc, "market"], ["DynastyProcess", p.dp, "market"]].filter(([, v]) => v != null);
     const top = Math.max(...parts.map(([, v]) => v), 1);
     const owner = p.owner == null ? "Free agent" : `On ${teamHTML(p.owner)}`;
     const exp = p.exp == null ? "" : p.exp === 0 ? "rookie" : `year ${p.exp + 1}`;
@@ -1591,7 +1582,7 @@
         <button class="icon-btn sheet-close" data-close="1" aria-label="Close">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
-      <div class="sheet-value"><b>${fmt(p.val)}</b><span class="muted">${p.prank ? `${esc(p.pos)}${p.prank}` : ""}${p.rank ? `, ${ordinal(p.rank)} overall` : ""}</span> ${lean(p)}</div>
+      <div class="sheet-value"><b>${fmt(p.val)}</b><span class="muted">${p.prank ? `${esc(p.pos)}${p.prank}` : ""}${p.rank ? `, ${ordinal(p.rank)} overall` : ""}</span></div>
       ${parts.length ? `<div class="parts">${parts.map(([l, v, k]) => `
         <div class="part ${k}"><span>${l}</span><div class="bar"><i style="width:${(v / top) * 100}%"></i></div><em>${fmt(v)}</em></div>`).join("")}</div>` : ""}
       <h3 style="margin-top:14px">Projected points per game</h3>

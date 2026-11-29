@@ -8,7 +8,7 @@ import time
 import unittest
 from pathlib import Path
 
-from dynasty import ingest_sleeper, market, model, picks, values
+from dynasty import ingest_sleeper, market, picks, values
 from dynasty.sleeper import FOREVER, HOUR, SleeperClient
 from dynasty.store import Store
 
@@ -58,27 +58,6 @@ class PlayoffTest(unittest.TestCase):
         self.assertEqual(out[4]["slots"][12], 300)
 
 
-class ValueWindowTest(unittest.TestCase):
-    def test_no_jump_when_a_season_ends(self):
-        cfg = model.ModelConfig()
-        v = {"position": "WR", "nfl_year": 4, "games_history": 50, "play_share": 0.8, "draft_bucket": "R1",
-             "ppg_ros": 15.0, "ppg_y1": 15.0, "ppg_y2": 14.5, "ppg_y3": 14.0}
-        end = sum(model.discounted(model.value_parts(v, 9.0, {}, cfg, 0), 0, cfg))
-        # the renewed season: next season is now "this season", with every game left
-        v2 = dict(v, ppg_ros=15.0, ppg_y1=14.5, ppg_y2=14.0, ppg_y3=14.0 * 14.0 / 14.5)
-        start = sum(model.discounted(model.value_parts(v2, 9.0, {}, cfg, cfg.season_games), cfg.season_games, cfg))
-        self.assertAlmostEqual(end, start, delta=0.03 * end)
-
-    def test_offseason_empty_season_not_counted_as_missed(self):
-        cfg = model.ModelConfig()
-        seasons = [{"gsis_id": "g", "season": y, "position": "WR", "games": 17, "pts": 255.0, "ppg": 15.0}
-                   for y in (2023, 2024, 2025)]
-        p = [{"key": "g", "gsis_id": "g", "position": "WR", "name": "x", "years_exp": 3, "birth": None,
-              "draft": None}]
-        proj = model.project(p, seasons, {}, {}, 2026, cfg, current_games=None)
-        self.assertGreater(proj["g"]["play_share"], 0.75)
-
-
 class MarketTest(unittest.TestCase):
     def setUp(self):
         fd, self.path = tempfile.mkstemp(suffix=".db")
@@ -96,21 +75,6 @@ class MarketTest(unittest.TestCase):
         self.s.upsert("market_value", [dict(r, snapshot_date="2026-01-01", source="fantasycalc") for r in rows])
         self.assertEqual(market._store(self.s, "fantasycalc", rows[:100]), -1)
         self.assertGreater(market._store(self.s, "fantasycalc", rows[:390]), 0)
-
-    def test_missing_from_full_market_counts_as_zero(self):
-        from datetime import date
-        d = date.today().isoformat()
-        self.s.conn.executescript(market.SCHEMA)
-        self.s.upsert("market_value", [{"snapshot_date": d, "source": "fantasycalc", "key": f"k{i}",
-                                        "player_id": str(i), "name": "n", "position": "WR",
-                                        "value": 5000.0 - i, "extra": "{}"} for i in range(400)])
-        self.s.write_frame("player_projection", [{"player_id": "zz", "position": "QB", "model_value": 999.0},
-                                                 {"player_id": "1", "position": "WR", "model_value": 5.0}])
-        self.s.commit()
-        values.build(self.s, {"model": 0.6, "fantasycalc": 0.3, "dynastyprocess": 0.1})
-        v = {r["player_id"]: r["value"] for r in self.s.query("SELECT player_id, value FROM player_value")}
-        # zz tops the model but FantasyCalc doesn't list him: 0.6 of the top value, not all of it
-        self.assertLess(v["zz"], 0.7 * 5000)
 
 
 class MarketValueTest(unittest.TestCase):
@@ -166,14 +130,6 @@ class TradeMathTest(unittest.TestCase):
         self.assertAlmostEqual(sum(g - v for g, v in nets), 0.0, places=6)
 
 class SecondAuditTest(unittest.TestCase):
-    def test_shift_to_next_season(self):
-        proj = {"vet": {"ppg_ros": 10.0, "ppg_y1": 12.0, "ppg_y2": 11.0, "ppg_y3": 10.0},
-                "rook": {"ppg_ros": 8.0, "ppg_y1": 10.0, "ppg_y2": 11.0, "ppg_y3": 11.5}}
-        out = model.shift_to_next_season(proj, {"rook"})
-        self.assertEqual((out["vet"]["ppg_ros"], out["vet"]["ppg_y1"], out["vet"]["ppg_y2"]), (12.0, 11.0, 10.0))
-        self.assertAlmostEqual(out["vet"]["ppg_y3"], 10.0 * 10.0 / 11.0)
-        self.assertEqual(out["rook"], proj["rook"])
-
     def test_bracket_seeds(self):
         fd, path = tempfile.mkstemp(suffix=".db")
         os.close(fd)

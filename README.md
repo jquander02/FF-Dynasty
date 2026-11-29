@@ -40,7 +40,7 @@ Everything is open to anyone with the link (there is no PIN).
   win odds. Strength of schedule for every team: opponents' scoring so far vs the league average,
   opponents' projected strength for the games left, all-play record, schedule luck (actual wins
   minus all-play-rate wins) and projected final wins (`dynasty/schedule.py`)
-- **Team:** pick any team: roster with values, ages, injury and taxi tags, model-vs-market leans
+- **Team:** pick any team: roster with values, ages, injury and taxi tags
 - **Values:** every player ranked by dynasty value; search, filter by position and team, sort
   by value, age, projection, points per game or 7-day change
 - **Picks:** every 2027–2029 pick with its projected slot, top-3 odds and value; filter by team
@@ -74,10 +74,9 @@ Everything is open to anyone with the link (there is no PIN).
   nothing. Franchises are followed by owner across seasons. A team's record is its cards'
   verdicts; its net value totals (Past trades, Managers) use `once` values instead, where a
   player traded on counts at his value when he left, so each later trade is counted once. On the day: trades since daily values began
-  (October 2026) use that day's values; older ones re-run the model with only the data that
-  existed that day (`dynasty/dayvalues.py`, table `model_value_asof`) and give each player the
-  value of his rank that day on the oldest snapshot's scale (marked estimated,
-  and not judged at all when the model had no value for a player that day); their picks use the
+  (October 2026) use that day's values; older ones give each player the value of his DynastyProcess market rank that
+  day on the oldest snapshot's scale (`dynasty/data/dp_on_day.json.gz`; marked estimated,
+  and not judged at all when the market had no value for a player that day); their picks use the
   oldest pick values for that year and round, or the slot's once the draft order was set. A
   toggle switches every card between Results so far, Today's value and On the day. A pick the
   team used shows the player it took ("2026 round 1, 1.03, became ..."); a pick the team
@@ -86,7 +85,7 @@ Everything is open to anyone with the link (there is no PIN).
   packaged per pair of teams, so three-team trades net to zero; FAAB-only swaps aren't judged.
   Each trade gets a verdict (won, lost or even within 10%), and a team view adds its trade
   record, net value and picks in/out. Linked from League, Team, Managers and the trade lab.
-- **Player sheet:** tap any player anywhere for his value breakdown (model, FantasyCalc,
+- **Player sheet:** tap any player anywhere for his value breakdown (FantasyCalc,
   DynastyProcess), projected points per game for three seasons, this season's scoring, a value
   trend, and a one-tap "build a trade" or "shop him" into the trade lab
 - **Managers:** a scouting report for any manager: their plan and how active they are; how to
@@ -109,24 +108,18 @@ reload button at the top fetches the newest refresh. Each screen has a "How this
    league's exact Sleeper scoring settings, then checked against Sleeper's own points for
    the same weeks (the refresh summary reports the match rate and any scoring keys that
    can't be reproduced).
-2. **Projection model.** Recent points per game (blended with expected fantasy points),
-   weighted by recency and games played, adjusted with position age curves fit from
-   nflverse history, with a draft-capital prior for rookies and young players. Projected
-   for the rest of this season and the next three, then valued as points above a
-   replacement-level player (sized from this league's lineup: 12 teams, 1 QB, 2 RB,
-   2 WR, 1 TE, 1 FLEX), discounted by year. The window rolls: as games are played, a share of
-   a fourth season phases in and the discounts slide (1.0 now, 0.9 a year out, ...), so values
-   don't jump when a season ends or the league renews. Once the league has renewed but the
-   season hasn't started, players are projected through the last finished season and moved on
-   a season (as the backtest does), with this year's rookies left as they are. A veteran with no NFL team keeps 10% of this season's
-   value during the season and preseason, 35% of it otherwise, and 35% of later seasons' (free
-   agents often sign).
+2. **Projections** (`dynasty/projections.py`). Rest of this season: the average of Sleeper's
+   weekly projections for the weeks left (weeks he's projected to play), else his points per game
+   so far. Later seasons: market-implied production, his rank at his position by market value
+   mapped to what players at that rank and age band scored in the seasons that followed
+   (DynastyProcess value history 2020-25; `dynasty/data/implied_ppg.json`, refit with
+   `tools/fit_implied_ppg.py`). Valued as points above a replacement-level starter (sized from
+   this league's lineup) for waivers, team strength and the value-per-point rate past trades use.
 3. **Market.** FantasyCalc (12-team, 1QB, full PPR dynasty, from real trades) and
    DynastyProcess values, stored daily.
 4. **Value.** Since Nov 28, 2026 a player's value is the market's: FantasyCalc's, or for a
    player FantasyCalc doesn't list, DynastyProcess's mapped onto FantasyCalc's scale by rank.
-   The model's value (on the same scale) is kept beside it for information and only stands in
-   when no complete market list exists (both sources down or stale). Until then values were a
+   If every market source is stale, the stale values are used rather than none. Until then values were a
    60% model / 30% FantasyCalc / 10% DynastyProcess blend; real trades showed the market beats
    any share of the model (see "Trade model study"). `value_weights` in `config.yaml` still
    blends them if wanted, and each run re-bases past daily snapshots on the current rule from
@@ -136,49 +129,24 @@ reload button at the top fetches the newest refresh. Each screen has a "How this
    neither list is worth 0. A pull with under 70% of the previous one's players is rejected as
    partial.
 
-**Backtest.** `dynasty/backtest.py` reruns the model as of each offseason from 2015 to 2024 using
-only data available then and checks it two ways:
-- *Points per game:* projections for the next three seasons against what happened, next to two
-  baselines (last season's PPG, a recency-weighted average) and the luck floor (the error a
-  perfect forecaster would still make from week-to-week randomness).
-- *Value:* each player's model value against what he actually produced over the next three
-  seasons (points above that season's replacement level, missed games counting as zero): how
-  well value ranks production, how often the model's top 36 really finish top 36, and whether
-  players beat or fall short of their valuation by position, age, NFL year and value tier.
+**The projection model, retired (Nov 28, 2026).** Until then a hand-built model (recency-weighted
+points per game, age curves, a draft prior, learned current-season corrections, all backtested on
+2015-24) projected players and fed 60% of values. Tested head to head on 2021-25, re-run as of each
+preseason or mid-season with only data available then:
 
-Every refresh runs it and posts the scores as a "Backtest" annotation; the history bundle and
-full report are saved to the `site-data` branch under `backtest/`. Locally:
-`python -m dynasty.backtest run backtest-bundle.json.gz [--set key=value ...]`.
+| Horizon | Model alone | Best without the model | Best with it |
+| --- | --- | --- | --- |
+| Next season (PPG error) | 2.94 | Sleeper + market 2.74 | Model + Sleeper 2.75 |
+| Two seasons ahead | 3.47 | Market 3.37 | Model + market 3.34 |
+| Rest of season (after week 9) | 3.00 | Sleeper 3.05 | Model + Sleeper 2.88 |
 
-What the backtest changed (Oct 2026): the draft prior no longer counts seasons outside the data
-as zeros and is now a smooth curve in draft slot (points per game played, with how often
-draftees play feeding expected games); expected games come from each player's own playing time
-(QBs: snaps, so backups' cameo games don't count as starts); projections are pulled slightly
-toward the position average; the upside range used for value is narrower; and each position's
-value is calibrated so a point of value means the same production at every position (QBs had
-produced only about a third of their valuation). Tested on seasons the tuning never saw
-(tuned on 2015-18, scored on 2019-21): value-to-production rank correlation 0.50 -> 0.62,
-top-36 hit rate 49% -> 57%, next-season PPG error 3.45 -> 3.28 (luck floor about 1.5).
-Per-position projection settings were tried and dropped: they won in-sample but not out of
-sample. Late-season form and usage stats (target share, snaps) didn't improve the scores.
+It was tuned on those same seasons, so it had a home advantage and still never clearly beat the
+alternatives; on trades the market picked winners 78% vs its 66%. It was removed along with its
+backtest, learned corrections, as-of re-runs (old trades now use DynastyProcess's real values on
+the day, `dynasty/data/dp_on_day.json.gz`, made by `tools/dp_on_day.py`) and the component study.
+The code is in git history before that date.
 
-**Learned corrections (`dynasty/learned.py`).** Gradient-boosted trees (scikit-learn) trained on
-the database's own history at four points each season (late August, after weeks 4, 8, 12). They
-see workload and efficiency separately (targets, carries, pass attempts; yards per touch; TD
-rates), role (snap, target and team shares), the season so far, team context as of that point
-(new team, targets and carries that left, best teammate at the position, rookies drafted there,
-the team's QB and volume), contract (cap share, guarantees, years left), games history, draft
-slot, combine numbers, and the hand-built projection, and learn corrections to it. In
-rolling-origin tests (each season predicted only from earlier ones) they improve the current
-season: rest-of-season PPG error after week 4 3.42 -> 3.27, preseason 3.30 -> 3.25, and
-current-season games-share error 0.27 -> 0.21. Applied to later seasons they made value rankings
-worse, so the app uses them for this season only (`ModelConfig.learned_current`). Also tested
-and left off: training trees directly on three-season value (overfits: 0.47-0.52 vs 0.60),
-real outcome ranges instead of a bell curve (better-calibrated stars, slightly worse ranking),
-touchdown regression, and extra weight on in-season games. Re-run with
-`python -m dynasty.learned evaluate backtest-bundle.json.gz`.
-
-Tables: `player_week`, `player_season`, `age_curve`, `draft_prior`, `player_projection`,
+Tables: `player_week`, `player_season`, `player_projection`,
 `market_value` (dated), `player_value` (dated, so value trends build up over time).
 
 ## Windows, draft odds and pick values (phase 3)
@@ -251,11 +219,11 @@ Tables: `owner_profile`, `trade_review`, `trade_suggestion`.
   every refresh for this week through the playoffs into `sleeper_projection`), scored with this
   league's settings for QB/RB/WR/TE and Sleeper's totals for K/DEF. A player ruled out (or on IR)
   is zeroed; when Sleeper's week list is complete, a skill player missing from it is out.
-- **Fallback model** (players or weeks Sleeper doesn't cover): rest-of-season points per game ×
+- **Fallback** (players or weeks Sleeper doesn't cover): rest-of-season points per game ×
   (team implied points ÷ its season average)^0.5 × chance he plays (questionable 80%, doubtful
   20%); backup QBs 8% and RB/WR/TE with no games yet this season (week 3+) 5%, both measured on
   2019–25 player-weeks. Kickers use league-scored points per game, defenses this league's points.
-- **Historical test of the model** (2019–25, rebuilt as of each week): when a player plays, the
+- **Historical test of the retired model's fallback** (2019–25, rebuilt as of each week): when a player plays, the
   average miss is 5.5 points with no bias and calibrated buckets; 80% ranges hold 79–85% of
   results; simulated matchups' win odds track results (57% → 57%, 72% → 71%).
 - **Spread:** a player's score varies around his projection by a + b × projection (fit by
@@ -275,9 +243,9 @@ Tables: `owner_profile`, `trade_review`, `trade_suggestion`.
 - **Waivers:** for every team and free agent, the points he adds to that team's best lineup in
   each remaining week (regular-season weeks by how much the team still has to play for: a team
   that's out gains little now; playoff weeks by its chance of still being alive that round, and
-  a team with a first-round bye gains nothing in round 1) plus his model value beyond
-  this season, scaled by how far the market's value agrees with the model (a backup the markets
-  don't list isn't a stash). Bids pay only for the edge over the next-best free agent (lineup gain over the
+  a team with a first-round bye gains nothing in round 1) plus the points above
+  replacement his market value implies beyond this season (a backup the markets don't list
+  isn't a stash). Bids pay only for the edge over the next-best free agent (lineup gain over the
   best other free agent at his position, future value over the best other stash), since that
   one is free: bid = remaining FAAB × edge ÷ (edge + 150), capped at 75%, held to just above
   the most interested rival's worth when that's lower. Drop = the active player whose loss
@@ -403,10 +371,14 @@ dynasty/
   idmap.py           Sleeper ↔ nflverse id mapping
   store.py           SQLite schema and writers
   weekly.py          This week: projections, lineup checks, matchup odds, waiver bids
+  projections.py     Points per game: Sleeper this season, market-implied production later
+  nflcal.py          NFL calendar (kickoff, draft day, week of a date)
+  data/              Fitted market-implied production curves; DynastyProcess values on old trade days
   export.py          JSON files the app reads (site/data/)
   __main__.py        Command line: refresh | export | status
 site/                The installable web app (HTML/CSS/JS, offline-capable)
 tests/               Offline tests (fixtures include this league's real settings)
+tools/               Offline scripts that rebuild dynasty/data/ from DynastyProcess's git history
 .github/workflows/   Scheduled refresh + deploy
 ```
 
@@ -438,23 +410,14 @@ Run tests with `python -m unittest discover -s tests`.
   - Not adopted (failed review or need more data): an outcome "edge" for players whose value
     is falling, a penalty where the model rates a player above the market, position/age/pick
     edges, an offseason P (no FantasyCalc values from an offseason yet).
-- **Component study (Nov 28, 2026)** — each piece switched off in turn (`backtest`, `python -m
-  dynasty.ablation`, the manual Analysis workflow). Model: every remaining setting earns its keep
-  on the 2015-24 backtest (turning any off worsens next-season error, value ranking or both);
-  learned current-season corrections beat the hand model by 1-4%. Trade grading has no ground
+- **Component study (Nov 28, 2026, before the model was retired)** — each piece switched off in
+  turn. Trade grading has no ground
   truth, so the study measures how much each piece moves verdicts: the title-run x3 weight
   (0 of 72 verdicts) and letting pieces go below zero (0 of 72) were removed as complexity for
   no effect, and the 25% band for estimated values was dropped (on days with real values the
   estimates matched 10 of 10 verdicts at 10%, rank correlation .97). The bench-player baseline
   (moves 10 verdicts; its adjustment repeats between a player's odd and even starts, r .33, so
   it's real), the start shrink (sized from that reliability) and the package discount stay.
-- Tested in the November 2026 audit and not used, because the backtest got worse: wider
-  value ranges for developmental players (rank correlation .595 -> .567), veterans' own playing
-  time under 10 games (.595 -> .588, also for QBs alone), regressing thin samples toward backup
-  level (also for QBs alone), and looser age-curve survival rules (projections biased low).
-  The first and last remain settings in `ModelConfig`; the other two were removed.
-- The model's settings were tuned on seasons through 2025, so the backtest is in-sample; it
-  prints error by season and a separate out-of-sample line that fills in from 2026 on.
 
 
 ## Design

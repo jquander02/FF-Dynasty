@@ -1,4 +1,4 @@
-data/
+/data/
 site/data/
 __pycache__/
 *.pyc

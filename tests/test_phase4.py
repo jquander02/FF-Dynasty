@@ -1,4 +1,6 @@
 import json
+import tempfile
+from pathlib import Path
 import unittest
 
 from dynasty import export, owners, trade
@@ -165,8 +167,7 @@ class Phase4PipelineTest(Phase3PipelineTest):
         # give roster 7 a young RB and a contending window so a deal exists
         self.store.upsert("player_projection", [{
             "player_id": "7002", "gsis_id": None, "position": "RB", "name": "Young Back", "age": 22.8,
-            "nfl_year": 2, "draft_bucket": "13-32", "games_history": 20, "prior_ppg": 8, "talent_ppg": 8,
-            "ppg_ros": 8.0, "ppg_y1": 11.5, "ppg_y2": 13.0, "ppg_y3": 13.0, "repl_ppg": 6.5,
+            "talent_ppg": 8, "ppg_ros": 8.0, "ppg_y1": 11.5, "ppg_y2": 13.0, "repl_ppg": 6.5,
             "model_value": 900, "model_value_now": 300}])
         d = self.q("SELECT MAX(snapshot_date) d FROM player_value")[0]["d"]
         self.store.upsert("player_value", [{"snapshot_date": d, "player_id": "7002", "position": "RB",
@@ -325,24 +326,27 @@ class Phase4PipelineTest(Phase3PipelineTest):
         self.assertEqual(jj["left"]["got"], ["Later Get"])
         self.assertEqual(jj["remain"], 4321)
 
-    def test_day_estimate_from_model_asof(self):
-        """A trade before the value history is judged at that day's model ranks, mapped onto the
-        oldest snapshot's values."""
-        from dynasty import dayvalues
+    def test_day_estimate_from_market_history(self):
+        """A trade before the value history is judged at that day's DynastyProcess ranks, mapped
+        onto the oldest snapshot's values."""
+        import gzip
+        import json as _json
         day = owners._day(1790000100000)
         first = "2030-01-01"
-        self.store.upsert("player_value", [{"snapshot_date": first, "player_id": "6794", "value": 8000},
-                                           {"snapshot_date": first, "player_id": "7001", "value": 5000}])
-        self.store.conn.execute("CREATE TABLE IF NOT EXISTS model_value_asof (cut TEXT, player_id TEXT, gsis_id TEXT, "
-                                "model_value REAL, PRIMARY KEY (cut, player_id))")
-        key = dayvalues.cut_key(dayvalues.cut_for(day))
-        # on that day the model ranked 7001 above Jefferson
-        self.store.upsert("model_value_asof", [{"cut": key, "player_id": "7001", "model_value": 300},
-                                               {"cut": key, "player_id": "6794", "model_value": 200}])
-        self.store.conn.execute("DELETE FROM player_value WHERE snapshot_date<?", (first,))
-        self.store.upsert("player_value", [{"snapshot_date": first, "player_id": "6794", "value": 8000}])
-        self.store.commit()
-        tr, mine = self._mine()
+        data = Path(tempfile.mkdtemp()) / "dp.json.gz"
+        # on that day the market ranked 7001 above Jefferson
+        with gzip.open(data, "wt") as f:
+            _json.dump({"days": {day: day}, "snapshots": {day: {"7001": 9000, "6794": 7000}}}, f)
+        old = owners._DayScale.DATA
+        owners._DayScale.DATA = data
+        try:
+            self.store.conn.execute("DELETE FROM player_value WHERE snapshot_date<?", (first,))
+            self.store.upsert("player_value", [{"snapshot_date": first, "player_id": "6794", "value": 8000},
+                                               {"snapshot_date": first, "player_id": "7001", "value": 5000}])
+            self.store.commit()
+            tr, mine = self._mine()
+        finally:
+            owners._DayScale.DATA = old
         jj = [a for a in mine["got"] if a["k"] == "player"][0]
         theirs = [s for s in tr["sides"] if s["roster_id"] == 7][0]
         p7001 = [a for a in theirs["got"] if a["k"] == "player"][0]
@@ -364,11 +368,11 @@ class Phase4PipelineTest(Phase3PipelineTest):
         self.assertNotIn("t-trade-1", [t["id"] for t in owners.trade_log(self.store)])
 
     def test_cut_for(self):
-        from dynasty import dayvalues
-        self.assertEqual(dayvalues.cut_for("2026-03-10"), (2026, -1))   # before the NFL draft
-        self.assertEqual(dayvalues.cut_for("2026-06-01"), (2026, 0))
-        self.assertEqual(dayvalues.cut_for("2025-09-09"), (2025, 1))    # week 1 done (kickoff Sep 4)
-        self.assertEqual(dayvalues.cut_for("2025-11-25"), (2025, 12))
+        from dynasty import nflcal
+        self.assertEqual(nflcal.cut_for("2026-03-10"), (2026, -1))   # before the NFL draft
+        self.assertEqual(nflcal.cut_for("2026-06-01"), (2026, 0))
+        self.assertEqual(nflcal.cut_for("2025-09-09"), (2025, 1))    # week 1 done (kickoff Sep 4)
+        self.assertEqual(nflcal.cut_for("2025-11-25"), (2025, 12))
 
     def test_fit_package(self):
         import random

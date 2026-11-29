@@ -379,7 +379,6 @@ def _value_fields(pid, vals, proj, cur_ppg) -> dict:
         "val": round(v["value"]) if v else None,
         "rank": v["overall_rank"] if v else None,
         "prank": v["position_rank"] if v else None,
-        "model": round(v["model_scaled"]) if v and v["model_scaled"] is not None else None,
         "fc": round(v["fc_value"]) if v and v["fc_value"] is not None else None,
         "dp": round(v["dp_scaled"]) if v and v["dp_scaled"] is not None else None,
         "proj": pr["ppg_y1"] if pr else None,

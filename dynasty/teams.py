@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 
-from .model import FLEX_ELIGIBLE, POSITIONS
+from .projections import FLEX_ELIGIBLE, POSITIONS
 from .store import Store
 
 OUT_STATUSES = {"IR", "Out", "PUP", "Sus", "NA", "COV", "DNR"}

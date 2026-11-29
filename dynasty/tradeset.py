@@ -7,7 +7,7 @@ are two teams). Each asset carries what we know about it on the trade day: the b
 its parts (model, FantasyCalc, DynastyProcess) from that day's snapshot, position, age and NFL
 years; picks carry season and round (and this league's pick value when we have it) plus the
 FantasyCalc value of a generic pick of that round. Days before the snapshots began carry only the
-model estimate (dynasty.dayvalues) for players. Other leagues' settings are included so a study
+DynastyProcess value that day (dynasty/data/dp_on_day.json.gz) for players. Other leagues' settings are included so a study
 can keep to leagues like this one (1 QB, PPR, 12 teams) or model the differences.
 """
 
@@ -53,11 +53,14 @@ def build(store: Store) -> dict:
         return best if best and owners._days(best, day) <= owners.DAY_LOOKBACK else None
 
     info = {r["player_id"]: r for r in store.query("SELECT player_id, position, birth_date, years_exp FROM player")}
-    est = {}
-    if store.query("SELECT 1 FROM sqlite_master WHERE name='model_value_asof'"):
-        for r in store.query("SELECT cut, player_id, model_value FROM model_value_asof"):
-            est.setdefault(r["cut"], {})[r["player_id"]] = r["model_value"]
-    from .dayvalues import cut_for, cut_key
+    # older trades: DynastyProcess's value that day (the projection model that estimated these is retired)
+    import gzip as _gz
+    from pathlib import Path as _P
+    try:
+        with _gz.open(_P(__file__).parent / "data" / "dp_on_day.json.gz", "rt") as f:
+            _dp = json.load(f)
+    except (OSError, ValueError):
+        _dp = {"days": {}, "snapshots": {}}
 
     def player(pid, day, snap):
         i = info.get(pid)
@@ -73,9 +76,10 @@ def build(store: Store) -> dict:
         if snap and pid in snaps[snap]:
             a["value"], a["model"], a["fc"], a["dp"] = snaps[snap][pid]
         else:
-            mv = est.get(cut_key(cut_for(day)), {}).get(pid)
+            sd = _dp["days"].get(day) or max((d for d in _dp["snapshots"] if d <= day), default=None)
+            mv = _dp["snapshots"].get(sd, {}).get(pid) if sd else None
             if mv is not None:
-                a["model_raw_est"] = mv
+                a["dp_raw_est"] = mv
         return a
 
     def pick(season, rnd, day, snap, key=None):

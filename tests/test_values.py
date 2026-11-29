@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dynasty import export, idmap, ingest_sleeper, market, model, nflverse, production, scoring, values
+from dynasty import export, idmap, ingest_sleeper, market, nflverse, production, projections, scoring, values
 from dynasty.store import Store
 
 from fake_sleeper import FIX, LEAGUE, MY_ROSTER, FakeSleeper
@@ -69,31 +69,21 @@ class ModelPiecesTest(unittest.TestCase):
         for i in range(15):
             proj[f"qb{i}"] = ("QB", 25 - i)
             proj[f"te{i}"] = ("TE", 15 - i)
-        repl, used = model.replacement_levels(proj, ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX", "BN"], 2, 1.0)
+        repl, used = projections.replacement_levels(proj, ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX", "BN"], 2, 1.0)
         # 2 teams: 4 RB + 4 WR starters, 2 flex go to the best remaining (rb4=26, wr4=25.5 -> rb4, then wr4 vs rb5=25)
         self.assertEqual(used["RB"] + used["WR"], 10)
         self.assertEqual(used["QB"], 2)
         self.assertEqual(repl["QB"], 23)
 
-    def test_age_curve_shapes(self):
-        curves = model.fit_age_curves([], {}, 2026, model.ModelConfig())  # prior only
-        self.assertGreater(model.age_factor(curves, "WR", 22, 24), 1.1)
-        self.assertLess(model.age_factor(curves, "RB", 28, 30), 0.85)
-        self.assertAlmostEqual(model.age_factor(curves, "QB", 29, 29), 1.0)
-
-    def test_expected_excess_gives_upside(self):
-        self.assertAlmostEqual(model.expected_excess(10, 0, 7), 3.0)
-        self.assertEqual(model.expected_excess(5, 0, 7), 0.0)
-        # same average, more uncertainty -> more value above replacement
-        low, high = model.expected_excess(7, 1.0, 7), model.expected_excess(7, 4.0, 7)
-        self.assertGreater(high, low)
-        self.assertGreater(model.expected_excess(6, 3.5, 7), 0.5)
-        self.assertGreater(model.uncertainty(0), model.uncertainty(80))
-
-    def test_pick_bucket(self):
-        self.assertEqual(model.pick_bucket(5), "1-12")
-        self.assertEqual(model.pick_bucket(33), "33-64")
-        self.assertEqual(model.pick_bucket(None), "UDFA")
+    def test_implied_production(self):
+        imp = projections.Implied()
+        # better market rank, more points; past the curve's end it tails off toward zero
+        self.assertGreater(imp.ppg("in", 1, "WR", "<=24", 1), imp.ppg("in", 1, "WR", "<=24", 40))
+        self.assertGreater(imp.ppg("off", 2, "RB", "25-28", 5), 0)
+        self.assertEqual(imp.ppg("in", 1, "QB", "29+", None), 0.0)
+        self.assertGreaterEqual(imp.ppg("in", 1, "TE", "29+", 500), 0.0)
+        self.assertEqual(projections.age_band(23), "<=24")
+        self.assertEqual(projections.age_band(31), "29+")
 
 
 class RichNfl(FakeNfl):
@@ -197,8 +187,8 @@ class ValuePipelineTest(unittest.TestCase):
 
         self.market = market.run(self.store, fetch=fetch)
         self.prod = production.build(self.store)
-        self.model = model.build(self.store)
         self.values = values.build(self.store)
+        self.proj = projections.build(self.store)
 
     def tearDown(self):
         self.store.close()
@@ -222,31 +212,26 @@ class ValuePipelineTest(unittest.TestCase):
         self.assertEqual(s["games"], 17)
         self.assertGreater(s["ppg"], 10)
 
-    def test_model(self):
+    def test_projections(self):
         p = {r["player_id"]: r for r in self.q("SELECT * FROM player_projection")}
         self.assertIn("4034", p)
         self.assertIn("6794", p)
-        # 30-year-old RB projects to decline; 27-year-old WR roughly holds
-        self.assertLess(p["4034"]["ppg_y3"], p["4034"]["ppg_y1"])
+        # market-ranked players get market-implied production for later seasons
+        self.assertGreater(p["6794"]["ppg_y1"], 0)
         self.assertGreater(p["6794"]["model_value"], 0)
-        # rookie with no stats gets the draft prior through FantasyCalc's draft info,
-        # and follows the draft class's year 1 -> 3 growth (6 -> 10 -> 12 PPG, capped at 1.8x)
-        r = p["9999"]
-        self.assertEqual(r["draft_bucket"], "1-12")
-        self.assertAlmostEqual(r["talent_ppg"], 6.0, places=1)
-        self.assertAlmostEqual(r["ppg_y1"], 10.0, places=1)
-        self.assertAlmostEqual(r["ppg_y2"], 10.8, places=1)
-        self.assertLess(r["ppg_y3"], r["ppg_y2"] * 1.2)  # then the age curve takes over
-        self.assertEqual(self.model["starters_counted"]["QB"], 12)
-        self.assertTrue(self.q("SELECT COUNT(*) c FROM age_curve")[0]["c"] > 40)
+        for k in ("ppg_ros", "ppg_y1", "ppg_y2", "talent_ppg", "value_future", "repl_ppg", "age"):
+            self.assertIn(k, p["6794"].keys())
+        # value-per-point inputs land on today's values
+        v = self.q("SELECT model_raw FROM player_value WHERE player_id='6794'")[0]["model_raw"]
+        self.assertEqual(v, p["6794"]["model_value"])
 
     def test_blend(self):
         v = {r["player_id"]: r for r in self.q("SELECT * FROM player_value")}
         self.assertEqual(self.values["with_fantasycalc"], 3)
         jj = v["6794"]
-        # blended value is the weighted mix of the parts present
-        parts = [(0.6, jj["model_scaled"]), (0.3, jj["fc_value"])]
-        self.assertAlmostEqual(jj["value"], round(sum(a * b for a, b in parts) / 0.9, 1), places=0)
+        # market values: FantasyCalc's, no model part
+        self.assertEqual(jj["value"], jj["fc_value"])
+        self.assertIsNone(jj["model_scaled"])
         cmc = v["4034"]
         self.assertIsNotNone(cmc["dp_scaled"])
         self.assertEqual(sorted(r["overall_rank"] for r in v.values()), list(range(1, len(v) + 1)))
@@ -260,10 +245,8 @@ class ValuePipelineTest(unittest.TestCase):
         out = values.build(self.store)
         self.assertIn("dynastyprocess", out["stale_sources"])
         cmc = {r["player_id"]: r for r in self.q("SELECT * FROM player_value")}["4034"]
-        # market values: FantasyCalc if it lists him; DynastyProcess is stale, and with no complete
-        # market list in this small fixture the model stands in
-        want = cmc["fc_value"] if cmc["fc_value"] is not None else cmc["model_scaled"]
-        self.assertAlmostEqual(cmc["value"], want, places=0)
+        # market values: FantasyCalc if it lists him; DynastyProcess is stale and there's no model
+        self.assertAlmostEqual(cmc["value"], cmc["fc_value"] or 0.0, places=0)
 
     def test_custom_weights_market_only(self):
         values.build(self.store, {"model": 0.0, "fantasycalc": 1.0, "dynastyprocess": 0.0})

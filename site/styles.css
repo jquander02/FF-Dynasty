@@ -173,9 +173,6 @@ button.row:hover .pname { text-decoration: underline; }
 .chip.taxi { color: var(--warn); }
 .chip.out { color: var(--bad); }
 .chip.start { color: var(--good); }
-.lean { font-size: 11.5px; font-weight: 650; white-space: nowrap; }
-.lean.model { color: var(--good); }
-.lean.market { color: var(--warn); }
 .win { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .win::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .w-power { color: var(--good); } .w-now { color: var(--pos-wr); } .w-rise { color: var(--pos-te); } .w-reb { color: var(--bad); }

@@ -16,12 +16,17 @@ Writes owner_profile, trade_review.
 
 from __future__ import annotations
 
+import gzip
 import json
+import logging
 import statistics
 import time
 from collections import Counter, defaultdict
+from pathlib import Path
 
 from .store import Store
+
+log = logging.getLogger(__name__)
 
 SKILL = ("QB", "RB", "WR", "TE")
 
@@ -131,8 +136,8 @@ class _History:
 
 
 def value_per_point(store: Store) -> float:
-    """Value units per point above replacement: the median ratio of today's value to the model's
-    discounted points above replacement (model_raw) among the 200 most valuable players. A median
+    """Value units per point above replacement: the median ratio of today's value to the discounted
+    points above replacement projected for him (model_raw, from dynasty/projections.py) among the 200 most valuable players. A median
     of the startable pool, so the stars at the top of the market's convex curve don't set the rate
     for every start."""
     vd = store.query("SELECT MAX(snapshot_date) d FROM player_value")[0]["d"]
@@ -201,7 +206,7 @@ def trade_log(store: Store) -> list[dict]:
                             LEFT JOIN league_member m ON m.user_id=o.user_id AND m.league_id=?""", (cur,)):
         names[r["user_id"]] = {"owner": r["display_name"], "team": (r["team_name"] or r["display_name"] or "").strip()}
 
-    from .dayvalues import cut_for
+    from .nflcal import cut_for
 
     def week_of(ms, lid, fallback):
         """The NFL week a move went through (Sleeper's week is when a trade was proposed)."""
@@ -358,8 +363,8 @@ def trade_log(store: Store) -> list[dict]:
         return share, share * ret["got"], ret["names"]
 
     def value_left(pid, day):
-        """A player's value on the day he left: that day's snapshot, else the model's estimate
-        for that day (as for old trades), else today's."""
+        """A player's value on the day he left: that day's snapshot, else DynastyProcess's value
+        that day (as for old trades), else today's."""
         snap_ = hist.after(day)
         if snap_:
             return hist.players[snap_].get(pid, 0.0), "then"
@@ -670,20 +675,24 @@ def fit_package(samples: list[tuple[list, list]], boot: int = 200) -> dict:
 
 
 class _DayScale:
-    """'On the day' values for trades older than the value history: the model as of that day
-    (dayvalues.model_value_asof), mapped by rank onto the blended values of the oldest snapshot.
-    Picks use the oldest pick values of their round (the slot's value once the order was set)."""
+    """'On the day' values for trades older than the value history: DynastyProcess's real market
+    values on that day (dynasty/data/dp_on_day.json.gz, from its git history), mapped by rank onto
+    the values of the oldest snapshot so they share today's scale. Picks use the oldest pick values
+    of their round (the slot's value once the order was set)."""
+
+    DATA = Path(__file__).parent / "data" / "dp_on_day.json.gz"
 
     def __init__(self, store: Store, hist: "_History", info: dict):
-        from . import dayvalues
-        self.dv = dayvalues
         last = hist.dates[-1] if hist.dates else None
         self.today = hist.players.get(last, {}) if last else {}
         self.first = hist.dates[0] if hist.dates else None
-        self.by_cut = defaultdict(dict)
-        if self.first and store.query("SELECT 1 FROM sqlite_master WHERE name='model_value_asof'"):
-            for r in store.query("SELECT cut, player_id, model_value FROM model_value_asof"):
-                self.by_cut[r["cut"]][r["player_id"]] = r["model_value"] or 0.0
+        self.days, self.snaps = {}, {}
+        try:
+            with gzip.open(self.DATA, "rt") as f:
+                d = json.load(f)
+            self.days, self.snaps = d.get("days", {}), d.get("snapshots", {})
+        except (OSError, ValueError):
+            log.warning("no DynastyProcess day values: old trades won't be judged on the day")
         base = hist.players.get(self.first, {}) if self.first else {}
         self.base = base
         self.curve = sorted((v for p, v in base.items() if info.get(p) and info[p]["position"] in SKILL), reverse=True)
@@ -701,27 +710,27 @@ class _DayScale:
             self.rounds[key].sort(reverse=True)
 
     def cut(self, day: str | None):
-        """(season, weeks) for a day before the value history, when its model values exist."""
+        """The DynastyProcess snapshot in force on a day before the value history, if any."""
         if not day or not self.first or day >= self.first:
             return None
-        c = self.dv.cut_for(day)
-        return c if self.dv.cut_key(c) in self.by_cut else None
+        snap = self.days.get(day)
+        if snap is None:   # a trade day the data file didn't list: the latest snapshot before it
+            snap = max((d for d in self.snaps if d <= day), default=None)
+        return snap if snap in self.snaps else None
 
     def player(self, cut, pid, pos) -> int | None:
-        """That day's value, or None when the model had nothing usable for him that day (no id
-        match, or rated at zero: e.g. a two-way rookie it lists at another position). Unknown
-        keeps the trade out of the on-the-day verdict rather than judging it on a wrong 0."""
-        key = self.dv.cut_key(cut)
-        if key not in self.scaled:
-            order = sorted(self.by_cut[key].items(), key=lambda x: -x[1])
-            self.scaled[key] = {p: (self.curve[i] if i < len(self.curve) and mv > 0 else 0.0)
+        """That day's value, or None when the market had no value for him that day. Unknown keeps
+        the trade out of the on-the-day verdict rather than judging it on a wrong 0."""
+        if cut not in self.scaled:
+            order = sorted(self.snaps[cut].items(), key=lambda x: -x[1])
+            self.scaled[cut] = {p: (self.curve[i] if i < len(self.curve) and mv > 0 else 0.0)
                                 for i, (p, mv) in enumerate(order)}
-        v = self.scaled[key].get(pid)
+        v = self.scaled[cut].get(pid)
         if v:
             return round(v)
         if pos in ("K", "DEF") or (pos not in SKILL and not self.today.get(pid)):
             return 0          # kickers and defenses carry no dynasty value
-        return None           # e.g. a two-way rookie Sleeper lists at DB: value unknown that day
+        return None
 
     def pick(self, cut, season, rnd, slot: str | None) -> int:
         """A pick's value that day: the oldest pick values for that draft year and round (the

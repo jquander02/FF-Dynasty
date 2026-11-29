@@ -131,25 +131,12 @@ jobs:
             echo "::error title=Refresh error::$msg"
           fi
 
-      # Scores the projection model against past seasons; never blocks the deploy.
-      - name: Backtest
+      # Real trades valued on their day, for studying how trades are priced (dynasty/tradeset.py);
+      # never blocks the deploy.
+      - name: Trade dataset
         if: success()
         continue-on-error: true
-        run: |
-          python -m dynasty.backtest bundle data/dynasty.db backtest-bundle.json.gz
-          python -m dynasty.backtest run backtest-bundle.json.gz --json backtest-report.json | tee backtest.log
-          # real trades valued on their day, for studying how trades are priced (dynasty/tradeset.py)
-          python -m dynasty.tradeset data/dynasty.db tradeset.json.gz | tee -a backtest.log || true
-          # Sleeper's past weekly projections (for testing projection blends): fetched once, then kept
-          # on the site-data branch and carried forward
-          git fetch -q --depth 1 "https://github.com/${{ github.repository }}.git" site-data 2>/dev/null \
-            && git show FETCH_HEAD:backtest/sleeper-proj-history.json.gz > sleeper-proj-history.json.gz 2>/dev/null \
-            || rm -f sleeper-proj-history.json.gz
-          if [ ! -s sleeper-proj-history.json.gz ]; then
-            python -m dynasty.backtest sleeper-history data/dynasty.db sleeper-proj-history.json.gz | tee -a backtest.log || true
-          fi
-          msg=$(python3 -c 'import sys; s=open("backtest.log").read(); print(s.replace("%","%25").replace("\n","%0A"))')
-          echo "::notice title=Backtest::$msg"
+        run: python -m dynasty.tradeset data/dynasty.db tradeset.json.gz
 
       # Compressed (SQLite shrinks ~4x) so the cache stays small and reliable. The write-ahead log
       # is folded into the database first, so nothing in it is lost.
@@ -195,7 +182,7 @@ jobs:
         run: |
           mkdir -p snapshot/backtest
           cp -r site/data/. snapshot/
-          cp backtest-bundle.json.gz backtest-report.json sleeper-proj-history.json.gz tradeset.json.gz snapshot/backtest/ 2>/dev/null || true
+          cp tradeset.json.gz snapshot/backtest/ 2>/dev/null || true
 
       - name: Upload data snapshot
         if: success()

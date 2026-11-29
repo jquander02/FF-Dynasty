@@ -32,7 +32,7 @@ import statistics
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
-from .model import FLEX_ELIGIBLE
+from .projections import FLEX_ELIGIBLE
 from .store import Store
 
 log = logging.getLogger(__name__)

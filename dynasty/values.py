@@ -2,10 +2,9 @@
 
 The value is FantasyCalc's (built from real trades). A player FantasyCalc doesn't list gets
 DynastyProcess's value, and only when no complete market list exists at all (both sources down or
-stale) does the projection model's value stand in. DynastyProcess and the model are put on
-FantasyCalc's scale by rank: the player ranked Nth by a source gets the value FantasyCalc gives its
-own Nth player, keeping each source's ordering on the same trade-shaped curve. The model's view
-(model_scaled) is kept beside the value for the app to show.
+stale) is an old market value used. DynastyProcess is put on FantasyCalc's scale by rank: the
+player ranked Nth by it gets the value FantasyCalc gives its own Nth player. The projection model
+that once fed values was retired on Nov 28, 2026 (see dynasty/projections.py).
 
 value_weights in config.yaml can still blend the three (they were model 0.6, FantasyCalc 0.3,
 DynastyProcess 0.1 until November 2026, when real trades showed the market beats any blend).
@@ -20,10 +19,8 @@ from .store import Store
 
 log = logging.getLogger(__name__)
 # Values are the market's: FantasyCalc, with DynastyProcess (mapped onto FantasyCalc's scale) for
-# players FantasyCalc doesn't list. The model's own view is still kept beside it (model_scaled), and
-# drives projections, lineups and odds, but no longer sets values: on real trades the market both
-# priced trades and picked their winners better than any blend with the model (README "Trade model
-# study"). Weights still work for a blend if ever wanted again.
+# players FantasyCalc doesn't list. On real trades the market both priced trades and picked their
+# winners better than any blend with the retired model (README "Trade model study").
 DEFAULT_WEIGHTS = {"model": 0.0, "fantasycalc": 1.0, "dynastyprocess": 0.0}
 STALE_DAYS = 21   # a market source whose data is older than this drops out of the blend
 SCHEMA = """
@@ -101,10 +98,14 @@ def build(store: Store, weights: dict | None = None) -> dict:
                 stale[src] = age
                 w[src] = 0.0
                 log.warning("%s data is %d days old: left out of the value blend", src, age)
-    proj = {
-        r["player_id"]: (r["position"], r["model_value"] or 0.0)
-        for r in store.query("SELECT player_id, position, model_value FROM player_projection")
-    } if store.query("SELECT 1 FROM sqlite_master WHERE name='player_projection'") else {}
+    # The projection model is retired (dynasty/projections.py): values are the market's alone.
+    proj: dict = {}
+    if stale and len(stale) == sum(1 for s in ("fantasycalc", "dynastyprocess") if latest(s)):
+        # every market source is stale: an old market value beats none at all
+        log.warning("all market sources are stale: using them anyway")
+        w = dict(DEFAULT_WEIGHTS)
+        w.update(weights or {})
+        stale = {k: -v for k, v in stale.items()}
 
     curve = sorted((v for v in fc.values() if v > 0), reverse=True)
     if not curve:  # no FantasyCalc today: fall back to DP's own curve, then a flat 0-10000 scale
@@ -137,8 +138,8 @@ def build(store: Store, weights: dict | None = None) -> dict:
     # whole value to the model alone and let unsigned backups rank like starters)
     full_fc = len(fc) >= FULL_LIST and w["fantasycalc"] > 0
     full_dp = len(dp_scaled) >= FULL_LIST and w["dynastyprocess"] > 0
-    dp_ok = "dynastyprocess" not in stale
-    any_full = (len(fc) >= FULL_LIST and "fantasycalc" not in stale) or (len(dp_scaled) >= FULL_LIST and dp_ok)
+    dp_ok = stale.get("dynastyprocess", 0) <= 0
+    any_full = (len(fc) >= FULL_LIST and stale.get("fantasycalc", 0) <= 0) or (len(dp_scaled) >= FULL_LIST and dp_ok)
     rows = []
     mix: dict[str, int] = {}
     for pid in set(model_scaled) | set(fc) | set(dp_scaled):

@@ -11,7 +11,7 @@ import logging
 import sys
 import time
 
-from . import dayvalues, export, idmap, ingest_sleeper, market, model, nflverse, owners, picks, production, teams, trade, values, weekly, schedule
+from . import export, idmap, ingest_sleeper, market, nflverse, owners, picks, production, projections, teams, trade, values, weekly, schedule
 from .config import load_config
 from .sleeper import SleeperClient
 from .store import Store
@@ -127,12 +127,14 @@ def main(argv: list[str] | None = None) -> int:
                 print("Market values: " + ", ".join(f"{k} {'FAILED' if v < 0 else v}" for k, v in mk.items()))
                 pr = production.build(store)
                 print("Production: " + ", ".join(f"{k} {v}" for k, v in pr.items()))
-                mo = model.build(store)
-                print("Model: " + ", ".join(f"{k} {v}" for k, v in mo.items()))
                 va = values.build(store, cfg.value_weights)
                 print("Values: " + ", ".join(f"{k} {v}" for k, v in va.items()))
+
             # Team windows, season simulation and pick values: cheap, so quick runs redo them too
             if store.query("SELECT 1 FROM sqlite_master WHERE name='player_value'"):
+                # projections: Sleeper for this season, the market for later ones (the model is retired)
+                pj = projections.build(store)
+                print("Projections: " + ", ".join(f"{k} {v}" for k, v in pj.items()))
                 tw = teams.build(store)
                 print(f"Teams: {len(tw)} windows")
                 try:   # this week's lineups, matchups and waivers; feeds the season simulation below
@@ -152,12 +154,6 @@ def main(argv: list[str] | None = None) -> int:
                     print("Schedule: " + ", ".join(f"{k} {v}" for k, v in sch.items()))
                 except Exception as exc:  # noqa: BLE001 - never block the refresh
                     logging.getLogger("dynasty").warning("schedule build failed: %s", exc, exc_info=True)
-                if not args.quick:
-                    try:   # model values as of old trade dates, for "on the day" before the value history
-                        dv = dayvalues.build(store)
-                        print("Day values: " + ", ".join(f"{k} {v}" for k, v in dv.items()))
-                    except Exception as exc:  # noqa: BLE001 - never block the refresh
-                        logging.getLogger("dynasty").warning("day values failed: %s", exc, exc_info=True)
                 ow = owners.build(store)
                 print("Owners: " + ", ".join(f"{k} {v}" for k, v in ow.items()))
                 sug = trade.find_trades_all(store)

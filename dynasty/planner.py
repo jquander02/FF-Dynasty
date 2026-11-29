@@ -28,7 +28,7 @@ import json
 import statistics
 from collections import Counter, defaultdict
 
-from .model import FLEX_ELIGIBLE, POSITIONS
+from .projections import FLEX_ELIGIBLE, POSITIONS
 from .store import Store
 from .teams import OUT_STATUSES
 
@@ -181,7 +181,6 @@ class League:
         return {
             "id": pid, "name": i.get("full_name") or p.get("name") or pid, "pos": p.get("position"),
             "nfl": i.get("team"), "age": p.get("age"), "val": round(v.get("value") or 0),
-            "model": round(v["model_scaled"]) if v.get("model_scaled") is not None else None,
             "market": round(mkt) if mkt is not None else None,
             "ppg_now": p.get("ppg_ros"), "ppg_next": p.get("ppg_y1"), "ppg_2y": p.get("ppg_y2"),
         }
