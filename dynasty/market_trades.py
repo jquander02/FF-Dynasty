@@ -83,63 +83,73 @@ def run(store: Store, seeds: list[str], seasons: list[str], state: dict, budget:
     if not store.query("SELECT 1 FROM crawl_user LIMIT 1"):
         store.upsert("crawl_user", [{"user_id": u, "depth": 0, "expanded": 0} for u in seeds])
     trades = 0
-    # 1) transactions of eligible leagues, a week at a time (finished weeks are never re-read)
-    for lg in store.query("SELECT * FROM crawl_league WHERE eligible=1 ORDER BY season DESC, depth"):
-        if spent() >= budget:
-            break
-        finished = lg["status"] == "complete" or lg["season"] < cur_season
-        last = MAX_WEEK if finished else max(0, cur_week - 1)
-        w = lg["next_week"]
-        while w <= last and spent() < budget:
-            try:
-                txns = client.transactions(lg["league_id"], w, ttl=None) or []
-            except Exception as exc:  # noqa: BLE001 - someone else's league must never block the refresh
-                log.warning("crawl %s week %s failed: %s", lg["league_id"], w, exc)
+    read = set()      # leagues whose transactions this run has read already
+    # rounds of: read eligible leagues' trades, find their members, find those users' leagues;
+    # until the budget is spent or nothing is left to do
+    while spent() < budget:
+        before = spent()
+        # 1) transactions of eligible leagues, a week at a time (finished weeks are never re-read)
+        for lg in store.query("SELECT * FROM crawl_league WHERE eligible=1 ORDER BY season DESC, depth"):
+            if spent() >= budget:
                 break
-            rows = [r for t in txns if (r := trade_row(t, lg["league_id"], lg["season"]))]
-            trades += store.upsert("market_trade", rows)
-            w += 1
-            # the week in progress and the next one can still change: read them again next run
-            if finished or w < cur_week - 1:
-                store.conn.execute("UPDATE crawl_league SET next_week=? WHERE league_id=?", (w, lg["league_id"]))
-        store.commit()
-    # 2) discovery: members of known leagues, then those users' leagues
-    known = store.query("SELECT COUNT(*) c FROM crawl_user")[0]["c"]
-    for lg in store.query("SELECT league_id, depth FROM crawl_league WHERE users_done=0 AND league_type=2 "
-                          "AND depth < ? ORDER BY depth", (MAX_DEPTH,)):
-        if spent() >= budget or known >= MAX_USERS:
-            break
-        try:
-            users = client.league_users(lg["league_id"], ttl=None) or []
-        except Exception as exc:  # noqa: BLE001
-            log.warning("crawl users %s failed: %s", lg["league_id"], exc)
-            continue
-        rows = [{"user_id": str(u["user_id"]), "depth": lg["depth"] + 1, "expanded": 0} for u in users if u.get("user_id")]
-        store.conn.executemany("INSERT OR IGNORE INTO crawl_user (user_id, depth, expanded) VALUES (?,?,?)",
-                               [(r["user_id"], r["depth"], 0) for r in rows])
-        store.conn.execute("UPDATE crawl_league SET users_done=1 WHERE league_id=?", (lg["league_id"],))
+            if lg["league_id"] in read:
+                continue
+            read.add(lg["league_id"])
+            finished = lg["status"] == "complete" or lg["season"] < cur_season
+            last = MAX_WEEK if finished else max(0, cur_week - 1)
+            w = lg["next_week"]
+            while w <= last and spent() < budget:
+                try:
+                    txns = client.transactions(lg["league_id"], w, ttl=None) or []
+                except Exception as exc:  # noqa: BLE001 - someone else's league must never block the refresh
+                    log.warning("crawl %s week %s failed: %s", lg["league_id"], w, exc)
+                    break
+                rows = [r for t in txns if (r := trade_row(t, lg["league_id"], lg["season"]))]
+                trades += store.upsert("market_trade", rows)
+                w += 1
+                # the week in progress and the next one can still change: read them again next run
+                if finished or w < cur_week - 1:
+                    store.conn.execute("UPDATE crawl_league SET next_week=? WHERE league_id=?", (w, lg["league_id"]))
+            store.commit()
+        # 2) discovery: members of known leagues, then those users' leagues
         known = store.query("SELECT COUNT(*) c FROM crawl_user")[0]["c"]
-        store.commit()
-    for u in store.query("SELECT user_id, depth FROM crawl_user WHERE expanded=0 AND depth <= ? ORDER BY depth",
-                         (MAX_DEPTH,)):
-        if spent() >= budget:
-            break
-        rows = []
-        for season in seasons:
+        for lg in store.query("SELECT league_id, depth FROM crawl_league WHERE users_done=0 AND league_type=2 "
+                              "AND depth < ? ORDER BY depth", (MAX_DEPTH,)):
+            if spent() >= budget or known >= MAX_USERS:
+                break
             try:
-                for lg in client.user_leagues(u["user_id"], season) or []:
-                    rows.append(league_row(lg, u["depth"]))
+                users = client.league_users(lg["league_id"], ttl=None) or []
             except Exception as exc:  # noqa: BLE001
-                log.warning("crawl leagues of %s failed: %s", u["user_id"], exc)
-        for r in rows:   # keep progress on leagues already known
-            store.conn.execute(
-                "INSERT INTO crawl_league (league_id, season, name, league_type, teams, qb_slots, starters, "
-                "roster_size, te_prem, ppr, status, depth, eligible) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                "ON CONFLICT(league_id) DO UPDATE SET status=excluded.status",
-                tuple(r[c] for c in ("league_id", "season", "name", "league_type", "teams", "qb_slots", "starters",
-                                     "roster_size", "te_prem", "ppr", "status", "depth", "eligible")))
-        store.conn.execute("UPDATE crawl_user SET expanded=1 WHERE user_id=?", (u["user_id"],))
-        store.commit()
+                log.warning("crawl users %s failed: %s", lg["league_id"], exc)
+                continue
+            rows = [{"user_id": str(u["user_id"]), "depth": lg["depth"] + 1, "expanded": 0} for u in users if u.get("user_id")]
+            store.conn.executemany("INSERT OR IGNORE INTO crawl_user (user_id, depth, expanded) VALUES (?,?,?)",
+                                   [(r["user_id"], r["depth"], 0) for r in rows])
+            store.conn.execute("UPDATE crawl_league SET users_done=1 WHERE league_id=?", (lg["league_id"],))
+            known = store.query("SELECT COUNT(*) c FROM crawl_user")[0]["c"]
+            store.commit()
+        for u in store.query("SELECT user_id, depth FROM crawl_user WHERE expanded=0 AND depth <= ? ORDER BY depth",
+                             (MAX_DEPTH,)):
+            if spent() >= budget:
+                break
+            rows = []
+            for season in seasons:
+                try:
+                    for lg in client.user_leagues(u["user_id"], season) or []:
+                        rows.append(league_row(lg, u["depth"]))
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("crawl leagues of %s failed: %s", u["user_id"], exc)
+            for r in rows:   # keep progress on leagues already known
+                store.conn.execute(
+                    "INSERT INTO crawl_league (league_id, season, name, league_type, teams, qb_slots, starters, "
+                    "roster_size, te_prem, ppr, status, depth, eligible) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                    "ON CONFLICT(league_id) DO UPDATE SET status=excluded.status",
+                    tuple(r[c] for c in ("league_id", "season", "name", "league_type", "teams", "qb_slots", "starters",
+                                         "roster_size", "te_prem", "ppr", "status", "depth", "eligible")))
+            store.conn.execute("UPDATE crawl_user SET expanded=1 WHERE user_id=?", (u["user_id"],))
+            store.commit()
+        if spent() == before:
+            break
     counts = {r["k"]: r["c"] for r in store.query(
         "SELECT 'users' k, COUNT(*) c FROM crawl_user UNION ALL SELECT 'leagues', COUNT(*) FROM crawl_league "
         "UNION ALL SELECT 'eligible', COUNT(*) FROM crawl_league WHERE eligible=1 "
