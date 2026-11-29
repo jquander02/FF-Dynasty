@@ -145,6 +145,8 @@ def build(store: Store) -> dict:
     if store.query("SELECT 1 FROM sqlite_master WHERE name='market_trade'"):
         cl = {r["league_id"]: r for r in store.query("SELECT * FROM crawl_league")}
         for r in store.query("SELECT * FROM market_trade"):
+            if r["league_id"] in leagues:
+                continue                       # this league's own trades are already in, as "league"
             sides = json.loads(r["sides"] or "[]")
             if len(sides) != 2:
                 continue
