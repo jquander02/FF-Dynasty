@@ -133,6 +133,8 @@ jobs:
         run: |
           python -m dynasty.backtest bundle data/dynasty.db backtest-bundle.json.gz
           python -m dynasty.backtest run backtest-bundle.json.gz --json backtest-report.json | tee backtest.log
+          # real trades valued on their day, for studying how trades are priced (dynasty/tradeset.py)
+          python -m dynasty.tradeset data/dynasty.db tradeset.json.gz | tee -a backtest.log || true
           # Sleeper's past weekly projections (for testing projection blends): fetched once, then kept
           # on the site-data branch and carried forward
           git fetch -q --depth 1 "https://github.com/${{ github.repository }}.git" site-data 2>/dev/null \
@@ -188,7 +190,7 @@ jobs:
         run: |
           mkdir -p snapshot/backtest
           cp -r site/data/. snapshot/
-          cp backtest-bundle.json.gz backtest-report.json sleeper-proj-history.json.gz snapshot/backtest/ 2>/dev/null || true
+          cp backtest-bundle.json.gz backtest-report.json sleeper-proj-history.json.gz tradeset.json.gz snapshot/backtest/ 2>/dev/null || true
 
       - name: Upload data snapshot
         if: success()

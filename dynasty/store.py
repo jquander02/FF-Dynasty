@@ -226,6 +226,13 @@ class Store:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
+        self._add_columns("owner_league", {"qb_slots": "INTEGER", "starters": "INTEGER", "te_prem": "REAL"})
+
+    def _add_columns(self, table: str, cols: dict):
+        have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+        for c, t in cols.items():
+            if c not in have:
+                self.conn.execute(f'ALTER TABLE {table} ADD COLUMN "{c}" {t}')
 
     def close(self):
         self.conn.commit()

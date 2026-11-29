@@ -567,6 +567,10 @@ def ingest_owner_leagues(
                     "league_type": (lg.get("settings") or {}).get("type"),
                     "ppr": (lg.get("scoring_settings") or {}).get("rec"),
                     "status": lg.get("status"),
+                    # what kind of league (values differ in superflex and TE-premium leagues)
+                    "qb_slots": sum(1 for p in lg.get("roster_positions") or [] if p in ("QB", "SUPER_FLEX")),
+                    "starters": sum(1 for p in lg.get("roster_positions") or [] if p not in ("BN", "IR", "TAXI")),
+                    "te_prem": (lg.get("scoring_settings") or {}).get("bonus_rec_te"),
                 }
             )
         store.upsert("owner_league", rows)
