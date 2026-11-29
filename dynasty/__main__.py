@@ -37,7 +37,8 @@ def _kickoff_soon(store: Store, hours: float = 3.0) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="dynasty")
-    ap.add_argument("command", choices=["refresh", "export", "status"])
+    ap.add_argument("command", choices=["refresh", "export", "status", "crawl"])
+    ap.add_argument("--budget", type=int, default=12000, help="crawl: Sleeper API calls to spend")
     ap.add_argument("--config", help="path to config.yaml")
     ap.add_argument("--quick", action="store_true",
                     help="league data only: skip the player file, owners' other leagues and nflverse")
@@ -72,6 +73,19 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{r['name']:18} {n:>8}")
             return 0
 
+        if args.command == "crawl":
+            # only the wider trade crawl (dynasty.market_trades), with a bigger call budget
+            from . import market_trades
+            st = store.query("SELECT body FROM raw_snapshot WHERE endpoint='state/nfl'")
+            state = json.loads(st[0]["body"]) if st else {}
+            lg = store.query("SELECT league_id, season FROM league_season WHERE is_current=1")[0]
+            seeds = [r["owner_id"] for r in store.query(
+                "SELECT owner_id FROM roster WHERE league_id=? AND owner_id IS NOT NULL", (lg["league_id"],))]
+            yr = int(lg["season"])
+            mt = market_trades.run(store, seeds, [str(yr - 1), str(yr)], state, budget=args.budget)
+            print("Market trades: " + ", ".join(f"{k} {v}" for k, v in mt.items()))
+            return 0
+
         if args.command == "refresh":
             if args.quick and not _has_values(store):
                 print("No player values in the database yet (new or lost cache): running a full refresh.")
@@ -87,6 +101,18 @@ def main(argv: list[str] | None = None) -> int:
                   f"my roster {res.my_roster_id}, {client.calls} API calls")
             for k, v in res.counts.items():
                 print(f"  {k:16} {v}")
+            if not args.quick and cfg.owner_leagues:
+                try:   # real dynasty trades from other leagues, for the trade-model study
+                    from . import market_trades
+                    st = store.query("SELECT body FROM raw_snapshot WHERE endpoint='state/nfl'")
+                    state = json.loads(st[0]["body"]) if st else {}
+                    seeds = [r["owner_id"] for r in store.query(
+                        "SELECT owner_id FROM roster WHERE league_id=? AND owner_id IS NOT NULL", (res.current_league_id,))]
+                    yr = int(res.season)
+                    mt = market_trades.run(store, seeds, [str(yr - 1), str(yr)], state)
+                    print("Market trades: " + ", ".join(f"{k} {v}" for k, v in mt.items()))
+                except Exception as exc:  # noqa: BLE001 - never block the refresh
+                    logging.getLogger("dynasty").warning("market trade crawl failed: %s", exc, exc_info=True)
             if not (args.quick or args.no_nflverse):
                 counts = nflverse.run(store, int(res.season), cfg.nfl_seasons_back, cfg.nflverse_extras)
                 print("nflverse:")

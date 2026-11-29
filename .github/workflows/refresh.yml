@@ -17,7 +17,7 @@ on:
         description: "full or quick"
         default: full
         type: choice
-        options: [full, quick]
+        options: [full, quick, crawl]
   push:
     branches: [main]
     paths: ["site/**", "dynasty/**", "config.yaml", "requirements*"]
@@ -32,7 +32,7 @@ permissions: {}
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     permissions:
       contents: read
       actions: read      # find the newest database backup if the cache is ever lost
@@ -98,11 +98,16 @@ jobs:
           MODE=full
           if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ github.event.schedule }}" != "17 9 * * *" ]; then MODE=quick; fi
           if [ "${{ github.event.inputs.mode }}" = "quick" ]; then MODE=quick; fi
+          if [ "${{ github.event.inputs.mode }}" = "crawl" ]; then MODE=crawl; fi
           # A push only redeploys the app; quick-refresh so the data stays current.
           if [ "${{ github.event_name }}" = "push" ]; then MODE=quick; fi
           echo "Mode: $MODE"
           set -o pipefail
-          if [ "$MODE" = "quick" ]; then
+          if [ "$MODE" = "crawl" ]; then
+            # trade-study data only: a long crawl of other leagues' trades, then a quick refresh
+            python -m dynasty crawl --budget 10000 2>&1 | tee refresh.log
+            python -m dynasty refresh --quick -v 2>&1 | tee -a refresh.log
+          elif [ "$MODE" = "quick" ]; then
             python -m dynasty refresh --quick -v 2>&1 | tee refresh.log
           else
             python -m dynasty refresh -v 2>&1 | tee refresh.log

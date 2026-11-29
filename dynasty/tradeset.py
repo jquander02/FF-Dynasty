@@ -141,6 +141,46 @@ def build(store: Store) -> dict:
                               "ppr": m["ppr"] if m else None,
                               "te_prem": m["te_prem"] if "te_prem" in m.keys() else None,
                               "managers": [r["user_id"]], "sides": [side(got), side(gave)]})
+    # trades from the wider crawl (dynasty, 1 QB, 10-14 teams; dynasty.market_trades)
+    if store.query("SELECT 1 FROM sqlite_master WHERE name='market_trade'"):
+        cl = {r["league_id"]: r for r in store.query("SELECT * FROM crawl_league")}
+        for r in store.query("SELECT * FROM market_trade"):
+            sides = json.loads(r["sides"] or "[]")
+            if len(sides) != 2:
+                continue
+            day = _day(r["ts"])
+            if not day:
+                continue
+            snap = on(day)
+            m = cl.get(r["league_id"]) or {}
+
+            def side2(items):
+                return [player(x["id"], day, snap) if x["k"] == "player" else
+                        pick(x["season"], x["round"], day, snap) if x["k"] == "pick" else dict(x) for x in items]
+            got = [side2(sd["got"]) for sd in sides]
+            if not all(any(a["k"] != "faab" for a in g) for g in got):
+                continue
+            out["trades"].append({"id": r["transaction_id"], "source": "market", "league": r["league_id"], "day": day,
+                                  "snapshot": snap, "league_type": 2, "teams": m["teams"] if m else None,
+                                  "qb_slots": m["qb_slots"] if m else None, "ppr": m["ppr"] if m else None,
+                                  "te_prem": m["te_prem"] if m else None,
+                                  "roster_size": m["roster_size"] if m else None, "managers": [], "sides": got})
+    # outcomes and keys: today's values for every player in the set, and id cross-references
+    pids = {a["id"] for t in out["trades"] for sd in t["sides"] for a in sd if a["k"] == "player"}
+    last = days[-1] if days else None
+    out["today"] = {"day": last, "players": {p: snaps[last][p] for p in pids if last and p in snaps[last]},
+                    "fc_picks": {f"{s} {r}": v for (s, r), v in fc_picks.get(last, {}).items()}}
+    ids = {}
+    if store.query("SELECT 1 FROM sqlite_master WHERE name='nfl_ff_playerids'"):
+        cols = {c["name"] for c in store.query("PRAGMA table_info(nfl_ff_playerids)")}
+        if {"sleeper_id", "fantasypros_id", "gsis_id"} <= cols:
+            for r in store.query("SELECT sleeper_id, fantasypros_id, gsis_id, name FROM nfl_ff_playerids "
+                                 "WHERE sleeper_id IS NOT NULL"):
+                sid = str(r["sleeper_id"]).split(".")[0]
+                if sid in pids:
+                    ids[sid] = {"fp": str(r["fantasypros_id"]).split(".")[0] if r["fantasypros_id"] else None,
+                                "gsis": r["gsis_id"], "name": r["name"]}
+    out["ids"] = ids
     return out
 
 
