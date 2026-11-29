@@ -28,6 +28,25 @@ def _write(out: Path, name: str, data) -> None:
     (out / name).write_text(json.dumps(data, separators=(",", ":")))
 
 
+
+# The app shows only already-public information compiled differently, and nothing built to give one
+# team an edge: no buy or sell lists in plans, no scouting tendencies or advice in manager profiles.
+PLAN_PRIVATE = ("buy", "sell", "chips", "sell_kind")
+PROFILE_PUBLIC = ("user_id", "roster_id", "owner", "team", "window", "trades", "trade_net", "picks_in",
+                  "picks_out", "waiver_adds", "fa_adds", "faab_spent", "max_bid", "moves", "other_leagues")
+SCOUT_PUBLIC = ("trade_record", "best_trade", "best_margin", "worst_trade", "worst_margin", "last_move",
+                "last_move_type", "moves_30d", "seasons", "rookie_picks", "rookie_score")
+
+
+def public_plan(p: dict) -> dict:
+    return {k: v for k, v in p.items() if k not in PLAN_PRIVATE}
+
+
+def public_profile(d: dict) -> dict:
+    out = {k: d.get(k) for k in PROFILE_PUBLIC}
+    out["scout"] = {k: v for k, v in (d.get("scout") or {}).items() if k in SCOUT_PUBLIC}
+    return out
+
 def run(store: Store, site_dir: Path) -> dict[str, int]:
     out = Path(site_dir) / "data"
     out.mkdir(parents=True, exist_ok=True)
@@ -252,8 +271,6 @@ def run(store: Store, site_dir: Path) -> dict[str, int]:
     fit = store.query("SELECT body FROM raw_snapshot WHERE endpoint='package_fit'")
     if fit:   # package exponent fitted to this league's trades (owners.fit_package)
         meta["package"] = json.loads(fit[0]["body"])
-    from . import market_price
-    meta["market"] = market_price.meta(store)   # pricing of trades by real managers (trade lab)
     from .trade import trades_count_now
     meta["trades_count_now"] = trades_count_now(store)   # false past the deadline: trades wait for the offseason
 
@@ -302,7 +319,7 @@ def run(store: Store, site_dir: Path) -> dict[str, int]:
         })
     _write(out, "values.json", value_list)
     plans = planner.build_all(store) if _table(store, "pick_value") else {}
-    _write(out, "plan.json", {str(k): v for k, v in plans.items()})
+    _write(out, "plan.json", {str(k): public_plan(v) for k, v in plans.items()})
 
     # ---- owners + trades (phase 4) ---------------------------------------------
     owners_out = {"profiles": []}
@@ -311,7 +328,7 @@ def run(store: Store, site_dir: Path) -> dict[str, int]:
             d = dict(r)
             for k in ("partners", "acquired_positions", "rookie_early", "draft_mix_other_leagues", "tags", "scout"):
                 d[k] = json.loads(d[k] or "null")
-            owners_out["profiles"].append(d)
+            owners_out["profiles"].append(public_profile(d))
     # every past trade, valued today, used picks resolved to the player taken (Past trades view)
     trades = []
     if _table(store, "trade_review"):
@@ -322,21 +339,14 @@ def run(store: Store, site_dir: Path) -> dict[str, int]:
                            **({"day": json.loads(r["day"])} if "day" in r.keys() and r["day"] and r["day"] != "null" else {})})
     _write(out, "trades.json", trades)
     _write(out, "owners.json", owners_out)
-    finder = []
-    if _table(store, "trade_suggestion"):
-        for r in store.query("SELECT * FROM trade_suggestion ORDER BY team, rank"):
-            d = dict(r)
-            for k in ("give", "get", "my_delta", "their_delta"):
-                d[k] = json.loads(d[k] or "[]")
-            finder.append(d)
-    _write(out, "finder.json", finder)
     # this week: lineups, matchup odds, waiver targets (dynasty/weekly.py)
     wk = store.query("SELECT body FROM raw_snapshot WHERE endpoint='weekly'")
     _write(out, "weekly.json", json.loads(wk[0]["body"]) if wk and wk[0]["body"] else {"week": None})
     _write(out, "sim.json", sim_export(store))
     sc = store.query("SELECT body FROM raw_snapshot WHERE endpoint='schedule_report'")
     _write(out, "schedule.json", json.loads(sc[0]["body"]) if sc and sc[0]["body"] else {"teams": {}})
-    (Path(out) / "vault.json").unlink(missing_ok=True)   # left over from the old PIN lock
+    for gone in ("vault.json", "finder.json"):   # left over from the old PIN lock and trade suggestions
+        (Path(out) / gone).unlink(missing_ok=True)
     return {"teams": len(teams), "picks": len(picks), "activity": len(activity), "seasons": len(history),
             "values": len(value_list)}
 

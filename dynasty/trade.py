@@ -1,4 +1,4 @@
-"""Trade evaluation and the trade finder.
+"""Trade evaluation.
 
 evaluate() scores a deal for both sides:
   value     raw totals and a consolidation-adjusted total. Two good players are worth less
@@ -9,14 +9,6 @@ evaluate() scores a deal for both sides:
   lineup    best-lineup points per game for each team before and after, for the rest of
             this season (injured players left out), next season and two seasons out
   verdict   fair within 10% of the larger side's adjusted value
-
-find_trades() searches deals for one team (find_trades_all() runs it for every team): 1-for-1 and 2-for-1 (you give two) between
-your players and each other team's players and picks. It keeps deals that are fair (within
-10%) and that help the partner's window: buyers (contenders or 40%+ playoff odds) must get
-better now, everyone else must get better over the next two seasons. Ranked by how much
-they move your team toward its window, plus how much they help the partner.
-
-Writes trade_suggestion.
 """
 
 from __future__ import annotations
@@ -196,110 +188,3 @@ def evaluate(ctx: Ctx, team_a: int, team_b: int, a_gives: list[str], b_gives: li
         "b_delta": [round(x - y, 2) for x, y in zip(sb, before_b)],
     }
 
-
-def find_trades(store: Store, me: int, max_per_team: int = 3, total: int = 20,
-                ctx: Ctx | None = None, base: dict | None = None, write: bool = True) -> list[dict]:
-    """Suggested trades from team `me`'s point of view (it gives, the partner gives back)."""
-    ctx = ctx or load(store)
-    base = base or {rid: strengths(ctx, pids) for rid, pids in ctx.rosters.items()}
-    mine = [p for p in ctx.rosters.get(me, []) if ctx.players[p]["val"] >= 400 and ctx.players[p]["p1"] is not None]
-    my_window = ctx.windows.get(me)
-    rebuilding = my_window in ("Rebuild", "Rising", "Middle")
-    singles = [(p,) for p in mine]
-    pairs = list(itertools.combinations(sorted(mine, key=lambda p: -ctx.players[p]["val"])[:14], 2))
-    out = []
-    for rid, pids in ctx.rosters.items():
-        if rid == me:
-            continue
-        # buyers: contenders and anyone with 40%+ playoff odds; everyone else is building. Past the
-        # trade deadline nobody can buy for this season: every deal is judged on next season on
-        contending = ctx.now_counts and (ctx.windows.get(rid) in CONTEND or ctx.p_playoffs.get(rid, 0.0) >= 0.4)
-        theirs = [p for p in pids if ctx.players[p]["val"] >= 400]
-        theirs += [k for k, pk in ctx.picks.items() if pk["owner"] == rid and pk["value"] >= 400]
-        found = []
-        for give in singles + pairs:
-            g_adj = package_value([ctx.players[p]["val"] for p in give])
-            for get in theirs:
-                v = asset_value(ctx, get)
-                if not (0.5 * g_adj <= v <= 2.0 * g_adj):
-                    continue
-                if rebuilding and get not in ctx.picks and (ctx.players[get]["age"] or 99) > 25.5:
-                    continue  # a rebuilding team wants youth or picks back
-                ev = evaluate(ctx, me, rid, list(give), [get], base)
-                if ev["market"]["label"] not in ("even", "fair"):
-                    continue  # priced the way real trades are, it's not one the partner would take
-                if ev["verdict"] == "b_wins":
-                    continue  # ... and by this app's values it mustn't cost us
-                their_now = ev["b_delta"][0]
-                their_future = (ev["b_delta"][1] + ev["b_delta"][2]) / 2
-                if contending and their_now <= 0.3:
-                    continue  # a buyer only bites if it helps now
-                if not contending and their_future <= 0.3:
-                    continue  # a builder only bites if it helps the next two seasons
-                my_future = (ev["a_delta"][1] + ev["a_delta"][2]) / 2
-                their_gain = their_now if contending else their_future
-                my_soon = ev["a_delta"][0] if ctx.now_counts else ev["a_delta"][1]
-                score = ev["a_net"] / 100 + (my_future if rebuilding else my_soon) * 10 + their_gain * 5
-                found.append({
-                    "partner": rid, "partner_team": ctx.names.get(rid), "partner_window": ctx.windows.get(rid),
-                    "give": list(give), "get": [get], **ev, "score": round(score, 1),
-                })
-        found.sort(key=lambda x: -x["score"])
-        seen_get, kept = set(), []
-        for f in found:
-            if f["get"][0] in seen_get:
-                continue
-            seen_get.add(f["get"][0])
-            kept.append(f)
-            if len(kept) >= max_per_team:
-                break
-        out += kept
-    out.sort(key=lambda x: -x["score"])
-    out = out[:total]
-    for f in out:
-        f["partner_buying"] = ctx.now_counts and (ctx.windows.get(f["partner"]) in CONTEND
-                                                  or ctx.p_playoffs.get(f["partner"], 0.0) >= 0.4)
-
-    def label(a):
-        if a in ctx.picks:
-            pk = ctx.picks[a]
-            return f"{pk['season']} Rd {pk['round']} ({ctx.names.get(pk['orig'], '?')})"
-        p = ctx.players.get(a, {})
-        return f"{p.get('name')} ({p.get('pos')})"
-
-    rows = []
-    for i, f in enumerate(out, 1):
-        rows.append({
-            "id": f"{me}-{i}", "team": me, "team_name": ctx.names.get(me), "team_window": ctx.windows.get(me),
-            "rank": i, "partner": f["partner"], "partner_team": f["partner_team"],
-            "partner_window": f["partner_window"],
-            "give": json.dumps(f["give"]), "get": json.dumps(f["get"]),
-            "give_label": " + ".join(label(a) for a in f["give"]),
-            "get_label": " + ".join(label(a) for a in f["get"]),
-            "give_value": f["a_gives_adj"], "get_value": f["b_gives_adj"],
-            "my_delta": json.dumps(f["a_delta"]), "their_delta": json.dumps(f["b_delta"]),
-            "score": f["score"], "partner_buying": int(f["partner_buying"]),
-            "market_label": f["market"]["label"], "market_lr": f["market"]["log_ratio"],
-            "our_net": f["a_net"],
-        })
-    if write:
-        _write(store, rows)
-    return rows
-
-
-def find_trades_all(store: Store, max_per_team: int = 3, total: int = 15) -> list[dict]:
-    """Suggestions for every team in the league (the app is neutral: any team's view)."""
-    ctx = load(store)
-    base = {rid: strengths(ctx, pids) for rid, pids in ctx.rosters.items()}
-    rows = []
-    for rid in sorted(ctx.rosters):
-        rows += find_trades(store, rid, max_per_team, total, ctx=ctx, base=base, write=False)
-    _write(store, rows)
-    return rows
-
-
-def _write(store: Store, rows: list[dict]) -> None:
-    store.conn.execute("DROP TABLE IF EXISTS trade_suggestion")
-    if rows:
-        store.write_frame("trade_suggestion", rows)
-    store.commit()

@@ -1,5 +1,5 @@
 """This week in the league: a projection for every player, lineup checks, matchup win odds and
-waiver-wire targets with FAAB bids.
+the best free agents available.
 
 Weekly projection, QB/RB/WR/TE:
     the model's rest-of-season points per game
@@ -16,11 +16,7 @@ player-weeks. Teammates' misses barely correlate (0.04), so a team's variance is
 Games already over count their actual points; games in progress count points so far plus the
 unplayed share of the projection; started players are locked in place, like on Sleeper.
 
-Waivers: for every team and free agent, the points he'd add to that team's best lineup in each
-remaining week (playoff weeks weighted by the team's playoff odds), plus his model value beyond
-this season. The bid pays only for what he adds over the next-best free agent (who costs nothing):
-a share of the team's remaining budget that grows with that edge, held to just above what the
-most interested rival should pay.
+Free agents: the best available this week by position, and the biggest winning bids so far.
 """
 
 from __future__ import annotations
@@ -58,8 +54,6 @@ GAME_MINUTES = 190        # kickoff to final whistle, typical
 FINAL_AFTER = 225         # treat as final after this many minutes
 TEAM_CODE = {"LA": "LAR", "STL": "LAR", "SD": "LAC", "OAK": "LV"}  # nflverse -> Sleeper
 SLOTS = {"QB", "RB", "WR", "TE", "K", "DEF", *FLEX_ELIGIBLE}
-WORTH_HALF = 150.0        # worth (points) at which a team should spend half its remaining FAAB
-MAX_SHARE = 0.75
 FUTURE_FALLBACK = 0.7     # share of model value that's beyond this season, when not stored
 
 
@@ -634,28 +628,9 @@ def build(store: Store, now: datetime | None = None) -> dict:
                                  "m": round(m, 2), "p": round(pp, 3)})
     store.write_frame("sim_player_week", sim_rows)
 
-    # ---- waivers
+    # ---- free agents
     rostered = {p for pids in roster.values() for p in pids}
     weeks_left = [w for w in range(week, playoff_weeks[-1] + 1)]
-    bye = "p_bye" if _has(store, "season_sim") and "p_bye" in _cols(store, "season_sim") else "0"
-    odds = {r["roster_id"]: (r["p_playoffs"], r["p_title"], r["p_bye"] or 0.0) for r in store.query(
-        f"SELECT roster_id, p_playoffs, p_title, {bye} AS p_bye FROM season_sim")} if _has(store, "season_sim") else {}
-
-    def weight(rid, w):
-        """How much a point in week w is worth to this team: regular-season weeks by its playoff
-        hopes (a team that's out gains little from winning now), playoff weeks by its chance of
-        still being alive in that round (from making the playoffs down to reaching the final)."""
-        p, t, b = odds.get(rid, (None, None, 0.0))
-        if p is None:
-            return 1.0 if w <= last_reg else 0.35
-        if w <= last_reg:
-            return min(1.0, 0.1 + 2.0 * p)
-        r = w - (last_reg + 1)
-        final = min(p, 2.0 * (t or 0.0))
-        # round 1: only teams without a bye play (a bye team's points that week count for nothing)
-        alive = [max(0.0, p - b), (p * final) ** 0.5, final]
-        return alive[min(r, 2)]
-
     start_pos = {pos for s in slots for pos in eligible(s)}
     candidates = []
     for pid, i in P.info.items():
@@ -688,122 +663,6 @@ def build(store: Store, now: datetime | None = None) -> dict:
     budget = lg["waiver_budget"] or 0
     left = {r["roster_id"]: budget - (r["waiver_budget_used"] or 0)
             for r in store.query("SELECT roster_id, waiver_budget_used FROM roster WHERE league_id=?", (lid,))}
-    roster_cap = sum(1 for s in roster_positions if s in SLOTS or s == "BN")
-
-    gains = defaultdict(dict)          # pid -> rid -> points added this season
-    drops = {}
-    for rid, pids in active.items():
-        # this week, started players are locked: only the open slots and unlocked players can change
-        open_now = [s for s, p in zip(slots, starters[rid]) if not (p and locked(p))]
-        shape = {w: (open_now, slot_order(open_now)) if w == week else (slots, order) for w in weeks_left}
-        base_lists, base_val = {}, {}
-        for w in weeks_left:
-            lists = defaultdict(list)
-            for p in pids:
-                if w == week and locked(p):
-                    continue
-                lists[P.pos(p)].append(pts(p, w))
-            for lst in lists.values():
-                lst.sort(reverse=True)
-            base_lists[w] = lists
-            base_val[w] = lineup_points(shape[w][0], lists, shape[w][1])
-
-        def with_extra(pos, x, w):
-            lists = base_lists[w]
-            new = dict(lists)
-            lst = list(lists.get(pos, []))
-            lst.append(x)
-            lst.sort(reverse=True)
-            new[pos] = lst
-            return lineup_points(shape[w][0], new, shape[w][1]) - base_val[w]
-
-        for p in candidates:
-            pos = P.pos(p)
-            g = 0.0
-            for w in weeks_left:
-                x = pts(p, w)
-                if x > 0:
-                    g += weight(rid, w) * with_extra(pos, x, w)
-            gains[p][rid] = g
-        # drop candidate: the active player whose loss hurts least (lineup this season + future value)
-        best_drop = None
-        for q in pids:
-            if q in starters[rid] and locked(q):
-                continue
-            pos = P.pos(q)
-            loss = 0.0
-            for w in weeks_left:
-                if w == week and locked(q):
-                    continue
-                lists = base_lists[w]
-                lst = list(lists.get(pos, []))
-                x = pts(q, w)
-                if x in lst:
-                    lst.remove(x)
-                new = dict(lists)
-                new[pos] = lst
-                loss += weight(rid, w) * (base_val[w] - lineup_points(shape[w][0], new, shape[w][1]))
-            loss += P.future_value(q)
-            if best_drop is None or loss < best_drop[1]:
-                best_drop = (q, loss)
-        drops[rid] = {"pid": best_drop[0], "loss": round(best_drop[1], 1),
-                      "open": len(pids) < roster_cap} if best_drop else None
-
-    def worth(rid, score):
-        if not budget or score <= 0:
-            return 0
-        frac = min(MAX_SHARE, score / (score + WORTH_HALF))
-        return int(round(max(0, left.get(rid, 0)) * frac))
-
-    # FAAB pays only for what a player gives over the next-best free agent, who costs nothing:
-    # lineup gain over the best other free agent at his position, future value over the best
-    # other stash. Ten similar defenses are worth a $0 bid; the one breakout back is not.
-    fut_of = {p: P.future_value(p) for p in candidates}
-    fut_top = sorted(((v, p) for p, v in fut_of.items()), reverse=True)[:2]
-    gain_top = {}
-    for rid in active:
-        by = defaultdict(list)
-        for p in candidates:
-            by[P.pos(p)].append((gains[p].get(rid, 0.0), p))
-        gain_top[rid] = {pos: sorted(v, reverse=True)[:2] for pos, v in by.items()}
-
-    def best_other(top, p):
-        return next((v for v, q in top if q != p), 0.0)
-
-    def excess(rid, p):
-        g = gains[p].get(rid, 0.0) - best_other(gain_top[rid].get(P.pos(p), []), p)
-        f = fut_of[p] - best_other(fut_top, p)
-        return max(0.0, g) + max(0.0, f)
-
-    waivers = {}
-    for rid in active:
-        recs = []
-        d = drops.get(rid) or {}
-        for p in candidates:
-            fut = fut_of[p]
-            score = gains[p].get(rid, 0.0) + fut
-            net = score - (0.0 if d.get("open") else d.get("loss", 0.0))
-            if score < 2.0 or net <= 1.0:
-                continue
-            ex = excess(rid, p)
-            mine = worth(rid, ex)
-            rivals = sorted(((worth(o, excess(o, p)), o) for o in active if o != rid), reverse=True)
-            rivals = [(wv, o) for wv, o in rivals if wv > 0][:2]
-            top = rivals[0][0] if rivals else 0
-            if not budget:
-                bid = None
-            elif top >= mine:
-                bid = mine
-            else:
-                bid = min(mine, max(top + 1, int(round(mine * 0.5))))
-            recs.append({"pid": p, "gain": round(gains[p].get(rid, 0.0), 1), "future": round(fut, 1),
-                         "score": round(score, 1), "excess": round(ex, 1), "net": round(net, 1),
-                         "worth": mine, "bid": bid,
-                         "rivals": [{"rid": o, "worth": wv} for wv, o in rivals],
-                         "drop": None if d.get("open") else d.get("pid")})
-        recs.sort(key=lambda r: -r["net"])
-        waivers[rid] = recs[:12]
-
     # best free agents this week by position (streaming)
     available = {}
     for pos in sorted(start_pos):
@@ -829,10 +688,6 @@ def build(store: Store, now: datetime | None = None) -> dict:
         ref |= {s["pid"] for s in t["slots"] if s["pid"]} | {s["pid"] for s in t["best"]["slots"] if s["pid"]}
     for rid in active:
         ref |= set(active[rid])
-        if drops.get(rid):
-            ref.add(drops[rid]["pid"])
-    for recs in waivers.values():
-        ref |= {r["pid"] for r in recs}
     for lst in available.values():
         ref |= set(lst)
     for b in bids:
@@ -864,8 +719,6 @@ def build(store: Store, now: datetime | None = None) -> dict:
         "made": now.isoformat(timespec="seconds"), "last_regular_week": last_reg,
         "lines": bool(avg_imp), "budget": budget, "faab_left": left,
         "matchups": pairs, "teams": {str(k): v for k, v in team_out.items()},
-        "waivers": {str(k): v for k, v in waivers.items()},
-        "drop": {str(k): v for k, v in drops.items()},
         "available": available, "bids": bids,
         "bid_median": statistics.median(nz) if nz else None, "bid_count": len(nz),
         "players": players,

@@ -11,7 +11,7 @@ import logging
 import sys
 import time
 
-from . import export, idmap, ingest_sleeper, market, nflverse, owners, picks, production, projections, teams, trade, values, weekly, schedule
+from . import export, idmap, ingest_sleeper, market, nflverse, owners, picks, production, projections, teams, values, weekly, schedule
 from .config import load_config
 from .sleeper import SleeperClient
 from .store import Store
@@ -64,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{k:18} {n:>8}")
             for k in ("market_value", "player_week", "player_season", "player_projection", "player_value",
                       "team_window", "week_team", "season_sim", "pick_value", "schedule", "owner_profile",
-                      "trade_review", "trade_suggestion"):
+                      "trade_review"):
                 if store.query("SELECT 1 FROM sqlite_master WHERE name=?", (k,)):
                     print(f"{k:18} {store.query(f'SELECT COUNT(*) c FROM {k}')[0]['c']:>8}")
             nfl = store.query("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'nfl_%'")
@@ -156,11 +156,7 @@ def main(argv: list[str] | None = None) -> int:
                     logging.getLogger("dynasty").warning("schedule build failed: %s", exc, exc_info=True)
                 ow = owners.build(store)
                 print("Owners: " + ", ".join(f"{k} {v}" for k, v in ow.items()))
-                sug = trade.find_trades_all(store)
-                per_team = {}
-                for r in sug:
-                    per_team[r["team"]] = per_team.get(r["team"], 0) + 1
-                print(f"Trade finder: {len(sug)} suggestions across {len(per_team)} teams")
+                store.conn.execute("DROP TABLE IF EXISTS trade_suggestion")   # no suggested trades here
 
         if args.command == "refresh" and not args.quick:
             store.commit()

@@ -31,10 +31,8 @@ Everything is open to anyone with the link (there is no PIN).
 - **Week:** this week for any team, in three views. *Lineup*: the set lineup against the best
   one, with byes, players ruled out and game-time decisions flagged, what to start and sit,
   and how much the swap adds in points and win odds. *Matchups*: every game's projected score
-  and win odds, live as games finish. *Waivers*: the free agents who'd add most to the team's
-  lineup this season plus value beyond it, a FAAB bid for each, the rivals who'd want him,
-  who to drop, the best kickers, defenses and fill-ins available this week, and the league's
-  biggest winning bids
+  and win odds, live as games finish. *Waivers*: FAAB left, the typical winning bid, the best
+  free agents at each position this week, and the league's biggest winning bids
 - **Schedule:** any team's regular season week by week: results and scores so far (with how hot
   each opponent was that week), and the games left with each opponent's projected weekly score and
   win odds. Strength of schedule for every team: opponents' scoring so far vs the league average,
@@ -49,11 +47,9 @@ Everything is open to anyone with the link (there is no PIN).
   deadline, Reload, Rebuild) with the reasons behind it, then a three-season plan for 2026, 2027
   and 2028: the goal for each season, where the lineup ranks as it stands, weak spots and
   strengths against the league's median starter, players aging out and stepping up, that
-  year's draft picks, and the moves to make. Plus targets to buy for the target season, what
-  to sell (or, for contenders, trade chips to spend), and who to build around
+  year's draft picks, and what to focus on. Plus the core players to build around
 - **Trade:** pick Team A and Team B, tick players and picks on both sides, and see both sides'
-  value and how each team's best lineup changes now, next year and in two years; suggested
-  fair trades for every team; both managers' profiles. A bar at the bottom keeps the running
+  value and how each team's best lineup changes now, next year and in two years. A bar at the bottom keeps the running
   totals in view.
 - **Past trades:** every trade in the league's history, for all teams or one team (optionally
   only those with a given partner). Each side shows what it got, valued today and where each
@@ -88,14 +84,11 @@ Everything is open to anyone with the link (there is no PIN).
 - **Player sheet:** tap any player anywhere for his value breakdown (FantasyCalc,
   DynastyProcess), projected points per game for three seasons, this season's scoring, a value
   trend, and a one-tap "build a trade" or "shop him" into the trade lab
-- **Managers:** a scouting report for any manager: their plan and how active they are; how to
-  approach them (advice generated from their needs, plan and trade history); what they need
-  this season and next and what they'd move (from their team plan); how they trade (won-lost-even
-  at today's values, net and per-trade margin, pieces per deal, ages and positions they get vs
-  give, picks and firsts bought and sold, in-season vs offseason, record with each partner, best
-  and worst deals); track record (finishes, lineup efficiency vs the league); rookie drafts (what
-  their picks are worth now vs the league's picks in the same rounds); waivers. Buttons open the
-  trade lab with them, their past trades and their plan. A sortable table compares everyone.
+- **Managers:** any manager's page: their plan and how active they are; trade results
+  (won-lost-even at today's values, net, best and worst deals); track record (finishes, lineup
+  efficiency vs the league); rookie drafts (what their picks are worth now vs the league's picks
+  in the same rounds); waivers. Buttons open the trade lab with them, their past trades and their
+  plan. A sortable table compares everyone.
 - **Moves, History:**
   recent transactions (Values → Moves); seasons and champions (League → Champions)
 
@@ -193,25 +186,16 @@ redo windows, odds and pick values with the latest scores.
   splits each player's value into this season and later (the `now` share in the exports):
   this season counts by the team's playoff odds (0.4 out of it to 1.6 a lock), later seasons
   1.1 for rebuilding or reloading teams and 0.9 for teams going for it; picks are all later.
-  The trade finder counts roster spots the same way.
 - **Trade deadline:** trades go through until the end of the deadline week. After it (and in
-  the playoffs), a trade waits for the offseason, so the finder and the lab judge deals on next
+  the playoffs), a trade waits for the offseason, so the lab judges deals on next
   season and later, the lab hides this season's odds, and this season's value counts for
   nothing (`trade.trades_count_now`, `meta.trades_count_now`).
 - **Lineup impact:** best possible starting lineup before vs after, for both teams, now
   (injured players out), next season and in two seasons.
-- **Trade finder:** run for every team. Searches 1-for-1 and 2-for-1 deals with every other
-  team (its players for their players or picks), keeps fair ones that fit its window and help
-  the partner's (contenders must improve now), and ranks them.
-- **Owner profiles:** trades and partners, each past trade judged by what both sides hold now,
-  positions traded for, picks bought vs sold, waiver claims and FAAB, early-round draft habits
-  here and in their other Sleeper leagues, with short tags for what stands out.
-- **Other leagues:** trades league-mates made in their other Sleeper leagues (dynasty, keeper and
-  redraft; table `ext_trade`) feed the scouting reports' habits only: trade frequency, positions
-  bought and sold, 2-for-1s, and (dynasty/keeper only) player ages and picks. Never valued or
-  counted in trade records. The first backfill is capped at 2,500 API calls per run and resumes.
+- **Owner profiles:** trades, each past trade judged by what both sides hold now, waiver
+  claims and FAAB, rookie drafts and finishes.
 
-Tables: `owner_profile`, `trade_review`, `trade_suggestion`.
+Tables: `owner_profile`, `trade_review`.
 
 ## This week (dynasty/weekly.py)
 
@@ -240,16 +224,8 @@ Tables: `owner_profile`, `trade_review`, `trade_suggestion`.
   the much lower share players out at the time delivered (0.29 next week, rising to 0.52).
   Fitted on Sleeper's 2020-24 projections against later weeks' results, byes left out; this
   beat both no adjustment and each player's own games share.
-- **Waivers:** for every team and free agent, the points he adds to that team's best lineup in
-  each remaining week (regular-season weeks by how much the team still has to play for: a team
-  that's out gains little now; playoff weeks by its chance of still being alive that round, and
-  a team with a first-round bye gains nothing in round 1) plus the points above
-  replacement his market value implies beyond this season (a backup the markets don't list
-  isn't a stash). Bids pay only for the edge over the next-best free agent (lineup gain over the
-  best other free agent at his position, future value over the best other stash), since that
-  one is free: bid = remaining FAAB × edge ÷ (edge + 150), capped at 75%, held to just above
-  the most interested rival's worth when that's lower. Drop = the active player whose loss
-  costs least.
+- **Free agents:** the best projected free agents this week at each position, and the league's
+  biggest winning bids this season.
 - **Season sim:** this week's projected scores replace the flat team average for this week. Later
   weeks and the playoffs are simulated player by player (`dynasty/playersim.py`, after ffsimulator):
   each week every player plays or not (byes, injuries, games-share), each team starts its best
@@ -370,7 +346,7 @@ dynasty/
   nflverse.py        nflverse datasets, one season at a time
   idmap.py           Sleeper ↔ nflverse id mapping
   store.py           SQLite schema and writers
-  weekly.py          This week: projections, lineup checks, matchup odds, waiver bids
+  weekly.py          This week: projections, lineup checks, matchup odds, free agents
   projections.py     Points per game: Sleeper this season, market-implied production later
   nflcal.py          NFL calendar (kickoff, draft day, week of a date)
   data/              Fitted market-implied production curves; DynastyProcess values on old trade days
@@ -400,8 +376,7 @@ Run tests with `python -m unittest discover -s tests`.
   - **Pricing (would they accept?):** FantasyCalc values price real trades best (held-out mean
     squared log gap 0.099 vs 0.133 for the app's blend, 619 trades on days with values), and
     best of all with P 1.53 and a few multipliers (2028 1st x1.33, 2028 2nd x1.14, 2027 2nd
-    x1.07, QB x1.10, RB x0.92): 0.090. No roster-spot deduction helps. Used by the trade lab's
-    "Would they accept?" line and the finder (`dynasty/market_price.py`).
+    x1.07, QB x1.10, RB x0.92): 0.090. No roster-spot deduction helps. (`dynasty/market_price.py`; a research result, not shown in the app.)
   - **Outcomes (who wins):** DynastyProcess market value on the day predicted which side came
     out ahead (78% of 2,709 trades 3+ months old) far better than the hand-built model on the
     day, including on production alone (independent of any value source). Values switched to

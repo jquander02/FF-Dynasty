@@ -138,6 +138,16 @@ class Phase3PipelineTest(ValuePipelineTest):
         # nothing is both kept and sold
         self.assertFalse({c["id"] for c in plan["keep"]} & {c["id"] for c in plan["sell"]})
         self.assertIn("Rookie Unknown", [c["name"] for c in plan["keep"]] + [c["name"] for c in plan["sell"]])
+        # the exported plan has no buy or sell lists, and no player names in buy or sell advice
+        from dynasty.export import public_plan
+        pub = public_plan(plan)
+        for k in ("buy", "sell", "chips", "sell_kind"):
+            self.assertNotIn(k, pub)
+        names = {c["name"] for c in plan["buy"] + plan["sell"]}
+        for y in pub["years"]:
+            for m in y["moves"]:
+                if m.startswith(("Sell ", "Veterans to shop", "Before the week")):
+                    self.assertFalse(any(n in m for n in names), m)
         site = self.tmp / "site"
         export.run(self.store, site)
         d = site / "data"

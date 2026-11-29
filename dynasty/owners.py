@@ -1018,7 +1018,7 @@ def build(store: Store) -> dict:
                 "even": int(tr["even"]), "winner": tr["winner"], "margin": tr["margin"], "sides": json.dumps(tr["sides"]),
                 "day": json.dumps(tr.get("day"))} for tr in log]
     fit = store.query("SELECT body FROM raw_snapshot WHERE endpoint='package_fit'")
-    if fit:   # the trade lab and finder price packages with the league's own exponent
+    if fit:   # the trade lab prices packages with the league's own exponent
         from . import trade as trade_mod
         trade_mod.P = json.loads(fit[0]["body"]).get("p") or trade_mod.P
     for t in store.query("SELECT * FROM txn WHERE status='complete' ORDER BY COALESCE(status_updated, created)"):

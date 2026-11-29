@@ -480,7 +480,7 @@ def _plan(lg: League, rid: int) -> dict:
             "season": sy, "goal": goal, "rank": r[y], "strength": lg.strength[rid][y],
             "median_strength": round(lg.median_strength[y], 1),
             "holes": holes[:3], "strong": strong[:3], "aging": aging[:4], "rising": rising[:4], "draft": draft,
-            "moves": _moves(lg, rid, key, T, y, goal, holes[:3], aging, rising, draft, buy, sell, open_deadline),
+            "moves": _moves(lg, rid, key, T, y, goal, holes[:3], aging, rising, draft, [], [], open_deadline),   # no buy or sell names
         })
 
     my_picks = [
@@ -602,9 +602,9 @@ def _moves(lg: League, rid: int, key: str, T: int, y: int, goal: str, holes, agi
     last = [a for a in aging if a["starts"] and goal in ("Contend", "Aim to contend")]
     move = [a for a in aging if a not in last]
     if last:
-        out.append(f"Last good season for {_names(last, 2)}: start {'them' if len(last) > 1 else 'him'}, then sell.")
+        out.append(f"Last good season before the age cliff for {_names(last, 2)}.")
     if move:
-        out.append(f"Aging out: {_names(move, 3)}. Sell before {sy} if you haven't.")
+        out.append(f"Aging out by {sy}: {_names(move, 3)}.")
     if rising:
         out.append(f"Stepping up: {_names(rising, 3)}.")
     if holes:

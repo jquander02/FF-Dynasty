@@ -211,16 +211,12 @@ class WeeklyBuildTest(unittest.TestCase):
         self.assertTrue(P["q3"]["backup"])
         self.assertIsNone(P["q1"]["backup"])
 
-    def test_waivers(self):
-        recs = self.r["waivers"]["1"]
-        top = recs[0]
-        self.assertEqual(top["pid"], "fa1")
-        self.assertGreater(top["gain"], 0)
-        self.assertEqual(top["drop"], "w2")
-        self.assertTrue(0 < top["bid"] <= 90)
+    def test_free_agents(self):
         self.assertIn("KC", self.r["available"]["DEF"])
         self.assertEqual(self.r["bids"][0]["amount"], 12)
-        self.assertNotIn("fa2", [x["pid"] for x in recs])   # on bye now, barely playable later
+        # the public app gives no team-by-team pickups, drops or bids
+        for k in ("waivers", "drop"):
+            self.assertNotIn(k, self.r)
 
 
 if __name__ == "__main__":

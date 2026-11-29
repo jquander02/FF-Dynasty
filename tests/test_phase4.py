@@ -163,40 +163,23 @@ class Phase4PipelineTest(Phase3PipelineTest):
         self.assertEqual(me["trades"], 2)
         self.assertEqual(me["trade_net"], sum(s["net"] for t in log for s in t["sides"] if s["roster_id"] == MY_ROSTER))
 
-    def test_finder(self):
-        # give roster 7 a young RB and a contending window so a deal exists
-        self.store.upsert("player_projection", [{
-            "player_id": "7002", "gsis_id": None, "position": "RB", "name": "Young Back", "age": 22.8,
-            "talent_ppg": 8, "ppg_ros": 8.0, "ppg_y1": 11.5, "ppg_y2": 13.0, "repl_ppg": 6.5,
-            "model_value": 900, "model_value_now": 300}])
-        d = self.q("SELECT MAX(snapshot_date) d FROM player_value")[0]["d"]
-        self.store.upsert("player_value", [{"snapshot_date": d, "player_id": "7002", "position": "RB",
-                                            "value": 4000, "overall_rank": 3, "position_rank": 2,
-                                            "model_scaled": 4000, "fc_value": 4000, "dp_scaled": None,
-                                            "model_raw": 900}])
-        self.store.conn.execute("UPDATE team_window SET window='Win now' WHERE roster_id=7")
-        self.store.conn.execute("UPDATE team_window SET window='Rebuild' WHERE roster_id=?", (MY_ROSTER,))
-        self.store.commit()
-        rows = trade.find_trades(self.store, MY_ROSTER)
-        hit = [r for r in rows if r["partner"] == 7 and json.loads(r["get"]) == ["7002"]]
-        self.assertTrue(hit, rows)
-        r = hit[0]
-        self.assertIn("Christian McCaffrey", r["give_label"])
-        self.assertGreater(json.loads(r["their_delta"])[0], 0.3)   # helps the contender now
-        self.assertGreaterEqual(r["get_value"], 0.75 * r["give_value"])
-        # every team gets suggestions; ids are unique
-        every = trade.find_trades_all(self.store)
-        self.assertTrue(any(r["team"] == MY_ROSTER and json.loads(r["get"]) == ["7002"] for r in every))
-        self.assertEqual(len({r["id"] for r in every}), len(every))
-        self.assertTrue(all(r["team"] != r["partner"] for r in every))
-        # export carries finder + owners + lineup projections for the trade lab
+    def test_export_is_public(self):
+        owners.build(self.store)
+        self.assertFalse(hasattr(trade, "find_trades"))            # no suggested trades
+        # export carries owners + lineup projections for the trade lab, and nothing built for an edge
         site = self.tmp / "site"
         export.run(self.store, site)
         d = site / "data"
-        fj = json.loads((d / "finder.json").read_text())
-        self.assertTrue(any(x["get"] == ["7002"] for x in fj))
+        self.assertFalse((d / "finder.json").exists())
+        self.assertNotIn("market", json.loads((d / "meta.json").read_text()))
         oj = json.loads((d / "owners.json").read_text())
         self.assertEqual(len(oj["profiles"]), 12)
+        for p in oj["profiles"]:
+            for k in ("tags", "partners", "acquired_positions", "draft_mix_other_leagues", "rookie_early"):
+                self.assertNotIn(k, p)
+            for k in ("elsewhere", "got_pos", "gave_pos", "pieces", "picks", "timing", "vs", "avg_margin", "all"):
+                self.assertNotIn(k, p["scout"])
+            self.assertIn("seasons", p["scout"])
         tj = json.loads((d / "trades.json").read_text())
         self.assertEqual(len(tj), 1)
         self.assertEqual({s["roster_id"] for s in tj[0]["sides"]}, {MY_ROSTER, 7})

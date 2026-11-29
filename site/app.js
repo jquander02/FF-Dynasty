@@ -10,7 +10,7 @@
   const POS_ORDER = ["QB", "RB", "WR", "TE", "K", "DEF"];
   const SKILLPOS = ["QB", "RB", "WR", "TE"];
   const FILES = ["meta", "teams", "history", "trades", "rosters", "picks", "activity", "values", "plan", "owners",
-                 "finder", "weekly", "schedule", "sim"];
+                 "weekly", "schedule", "sim"];
 
   const state = {
     team: null,            // the team being viewed on Team / Plan, and "Team A" in the trade lab
@@ -400,28 +400,13 @@
   }
   function weekWaivers(rid) {
     const W = wk();
-    const recs = (W.waivers || {})[rid] || [];
-    const drop = (W.drop || {})[rid];
     const left = (W.faab_left || {})[rid];
-    const name = (p) => esc(wp(p).name || p);
-    const rivalText = (r) => r.rivals?.length
-      ? `Also wanted by ${r.rivals.map((x) => `${esc(teamOf(x.rid)?.team || "?")} (~$${fmt(x.worth)})`).join(", ")}`
-      : "No other team gains much";
     const pos = POS_ORDER.filter((p) => (W.available || {})[p]?.length);
     return `
       ${board([
         { v: W.budget ? `$${fmt(left)}` : "–", l: W.budget ? `FAAB left of $${fmt(W.budget)}` : "No FAAB budget", mark: true },
         { v: W.bid_median != null ? `$${fmt(W.bid_median)}` : "–", l: `Typical winning bid (${plural(W.bid_count || 0, "claim")})` },
-        { v: drop?.open ? "Open" : "Full", l: drop?.open ? "Roster spot free" : "Roster, add means drop" },
       ])}
-      ${drop && !drop.open ? `<p class="note">To make room, drop <b>${name(drop.pid)}</b>: losing him costs this team the least (${f1(drop.loss)} points of lineup and future value).</p>` : ""}
-      <h2>Best adds for this team</h2>
-      <div class="group">${recs.map((r) => `<div class="lrow wv">
-          <span class="lname">${wkName(r.pid)}
-            <span class="meta why"><span>+${f1(r.gain)} lineup pts this season</span><span>${f1(r.future)} value beyond</span></span>
-            <span class="meta"><span>${r.bid === 0 ? "No better than other free agents: claim for $0" : rivalText(r)}</span></span></span>
-          <span class="val">${r.bid != null ? `<b>$${fmt(r.bid)}</b><small>bid</small>` : `<b>${f1(r.net)}</b><small>pts</small>`}</span></div>`).join("")
-        || `<div class="empty"><b>Nobody worth a claim</b>No free agent beats what this roster already has. Check again after injuries.</div>`}</div>
       <h2>Best available this week</h2>
       <div class="cols">${pos.map((p) => `<div><h3 class="poshead"><span class="dot ${p}">${p}</span>${p === "DEF" ? "Defenses" : p === "K" ? "Kickers" : p}</h3>
         <div class="group">${W.available[p].slice(0, 5).map((id) => `<div class="lrow"><span class="lname">${wkName(id)}</span>
@@ -444,7 +429,7 @@
         `When Sleeper hasn't projected a player or a week yet, the app falls back to his rest-of-season points per game (Sleeper's average for the weeks left, else his average so far), nudged by the betting-line total for his team's game. A backup quarterback gets 8% of his per-game number and a player with no games yet this season 5%, the rates seen in past seasons. A single week is mostly noise: a 12-point projection lands anywhere from about 3 to 21.`,
         `Under each projection is the player's likely range: in past seasons a player scored below the first number in about 1 game in 10 and above the second in about 1 in 10. A player who might not play (questionable or worse) has a floor of 0. When you're favored, a high floor matters more; as an underdog, a high ceiling does. Team scores show the range most weeks fall into.`,
         `Win odds assume each player's score varies around his projection by the amount seen in past games. Points already scored count as final; games in progress count what's scored plus the unplayed share. Players whose games have started are locked, as on Sleeper.`,
-        `Waiver adds: the points a player would add to this team's best lineup in each remaining week (playoff weeks weighted by playoff odds), plus his value beyond this season (the points above replacement his market value implies for the next two seasons). The bid pays only for his edge over the next-best free agent, since that one costs nothing: a share of remaining FAAB that grows with the edge, kept just above what the most interested rival should pay. Injury news updates each morning; scores update every two hours on game days.`,
+        `Waivers lists the free agents with the best projections this week at each position, and the biggest winning bids so far this season. Injury news updates each morning; scores update every two hours on game days.`,
       ])}`;
   }
 
@@ -660,11 +645,6 @@
          { v: pct(P.p_playoffs), l: "Playoff odds" },
          { v: pct(P.p_title), l: "Title odds" },
          { v: P.weeks_to_deadline ? `Wk ${P.trade_deadline_week}` : "–", l: deadline }];
-    const buyTitle = S.target_season === D.meta?.season ? `Starters to add for ${S.target_season}` : `Targets for ${S.target_season}`;
-    const sellTitle = { chips: "Trade chips", shop: "Veterans to shop", sell: `Sell before ${S.target_season}` }[P.sell_kind] || "Sell";
-    const buyers = (c) => (c.buyers?.length
-      ? `Would start for ${c.buyers.map((b) => `${nameHTML(b.team)} (+${b.upgrade_ppg}${b.season !== D.meta?.season ? ` in ${b.season}` : ""})`).join(", ")}`
-      : "No team needs him as a starter right now");
     return `
       ${teamPicker()}
       <section class="strategy">
@@ -677,29 +657,11 @@
       <h2>Three-season plan</h2>
       <div class="years">${P.years.map(yearCard).join("")}</div>
       ${selling && ownFirst ? `<div class="group pad" style="margin-top:12px"><h3>Where their ${ownFirst.season} first lands</h3>${oddsChart(ownFirst)}<p class="note">Chance of each slot. Yellow bars are top-3 picks.</p></div>` : ""}
-      <div class="cols">
-        <div>
-          <h2>${buyTitle}<span class="count">${(P.buy || []).length}</span></h2>
-          <div class="group">${(P.buy || []).map((c) => planRow(c, [esc(c.reason)])).join("") || `<div class="empty">No realistic upgrades found for ${S.target_season}.</div>`}</div>
-        </div>
-        <div>
-          <h2>${sellTitle}<span class="count">${(P.sell || []).length + (P.chips || []).length}</span></h2>
-          <div class="group">${(P.sell || []).map((c) => planRow(c, [esc(c.reason), buyers(c)])).join("")}
-            ${(P.chips || []).map((c) => `
-              <div class="pick"><span class="slot">${c.season}</span>
-                <span><span class="pname">Round ${c.round}${c.own ? "" : ` <span class="muted">from ${esc(c.from)}</span>`}</span>
-                <span class="meta"><span>${c.exp_slot ? `about ${slotLabel(c.round, c.exp_slot)}` : ""}</span><span>${esc(c.reason)}</span></span></span>
-                <span class="val"><b>${fmt(c.value)}</b></span></div>`).join("")}
-            ${!(P.sell || []).length && !(P.chips || []).length ? `<div class="empty">Nothing to move right now.</div>` : ""}
-          </div>
-        </div>
-      </div>
       <h2>Build around<span class="count">${(P.keep || []).length}</span></h2>
       <div class="group">${(P.keep || []).map((c) => planRow(c, [esc(c.reason)])).join("") || `<div class="empty">No core players yet.</div>`}</div>
       ${how("How the plan is built", [
         `The strategy comes from this season's playoff and title odds (10,000 simulated seasons) and how the team's best possible lineup ranks now, next season and in two seasons as the roster stands. Contenders with a lasting lineup stay on top; contenders that fade push now or make a run and retool; teams that get stronger later build toward that season; teams out of the race reload or rebuild. Each strategy has a target season the plan aims at.`,
         `Each season card compares every starting spot with the league's median starter at that spot (weak spots and strengths), lists players reaching their position's age cliff (QB 32, RB 26, WR 28, TE 29) as their projection falls, young players stepping up, and the team's picks in that year's draft.`,
-        `Targets are players who'd start for this team in the target season and who their own team doesn't need then: veterans on rebuilding teams, or bench players on contenders. Young core players on building teams are left out. Sell lists show what won't help in the target season (contenders: bench depth and distant picks to spend), with the teams each player would start for.`,
       ])}`;
   }
 
@@ -988,44 +950,6 @@
   // Market check: how real managers in leagues like this price the trade (dynasty/market_price.py):
   // FantasyCalc values with fitted multipliers, packaged with exponent P. About acceptance, not
   // who wins (that's the app's own values above it).
-  function marketValue(k) {
-    const M = D.meta?.market;
-    if (!M) return null;
-    const pk = pickByKey(k);
-    if (pk) {
-      const s = +pk.season, r = +pk.round;
-      let v = M.fc_picks[`${s}-${r}`];
-      if (v == null) {
-        const same = Object.entries(M.fc_picks).filter(([key]) => key.endsWith(`-${r}`)).sort();
-        v = same.length ? same[same.length - 1][1] : 0;
-      }
-      return v * (M.pick_mult[`${s - M.next_draft}-${r}`] || 1);
-    }
-    const p = byId[k] || {};
-    return (p.fc || M.no_fc) * (M.pos_mult[p.pos] || 1);
-  }
-  function marketCheck() {
-    const M = D.meta?.market;
-    if (!M || !state.give.size || !state.get.size) return null;
-    const pk = (keys) => Math.pow([...keys].reduce((x, k) => x + Math.pow(Math.max(0, marketValue(k) || 0), M.p), 0), 1 / M.p);
-    const gets = pk(state.get), gives = pk(state.give);
-    if (!gets || !gives) return null;
-    const r = Math.log(gets / gives), x = Math.abs(r), b = M.bands;
-    const label = x <= b.even ? "even" : x <= b.fair ? "fair" : x <= b.lopsided ? "uneven" : "lopsided";
-    return { r, label, pctMore: Math.exp(x) - 1 };
-  }
-  function marketLine(A, B) {
-    const m = marketCheck();
-    if (!m) return "";
-    const ahead = m.r > 0 ? A : B, behind = m.r > 0 ? B : A;
-    const text = {
-      even: `Priced the way real trades in leagues like this are, it's even: half of real trades are this close or closer. ${esc(B.team)} would likely take it.`,
-      fair: `Priced the way real trades are, ${esc(ahead.team)} gets ${pct(m.pctMore)} more, which is ordinary: 80% of real trades are this close. It could be accepted.`,
-      uneven: `Priced the way real trades are, ${esc(ahead.team)} gets ${pct(m.pctMore)} more. Only 1 real trade in 5 is this far apart, so ${esc(behind.team)} would probably want more.`,
-      lopsided: `Priced the way real trades are, ${esc(ahead.team)} gets ${pct(m.pctMore)} more: further apart than 90% of real trades. ${esc(behind.team)} is unlikely to accept.`,
-    }[m.label];
-    return `<p class="market-check ${m.label}"><b>Would they accept?</b> ${text}</p>`;
-  }
   function tradeResult(A, B) {
     const ev = evaluateTrade(A.roster_id, B.roster_id);
     const big = Math.max(ev.giveAdj, ev.getAdj, 1);
@@ -1040,7 +964,6 @@
     return `
       <div class="group pad" id="trade-result" tabindex="-1">
         <div class="verdict ${ev.verdict}">${verdict}</div>
-        ${marketLine(A, B)}
         <div class="scale">
           <div><b>${fmt(ev.giveAdj)}</b>${esc(A.team)} gives${state.give.size > 1 ? ` (${fmt(ev.giveRaw)} before the package discount)` : ""}<div class="bar"><i style="width:${(ev.giveAdj / big) * 100}%"></i></div></div>
           <div><b>${fmt(ev.getAdj)}</b>${esc(B.team)} gives${state.get.size > 1 ? ` (${fmt(ev.getRaw)} before the package discount)` : ""}<div class="bar"><i style="width:${(ev.getAdj / big) * 100}%"></i></div></div>
@@ -1058,227 +981,63 @@
   function renderTrade() {
     const A = teamOf(state.team), B = teamOf(state.partner) && state.partner !== state.team ? teamOf(state.partner) : null;
     const selected = state.give.size || state.get.size;
-    let sugg = D.finder || [];
-    if (A) sugg = sugg.filter((f) => f.team === A.roster_id);
-    if (A && B) sugg = sugg.filter((f) => f.partner === B.roster_id);
-    if (A && !B && state.give.size) sugg = sugg.filter((f) => f.give.some((k) => state.give.has(k))).concat(sugg.filter((f) => !f.give.some((k) => state.give.has(k))));
-    if (!A) sugg = [...sugg].sort((x, y) => y.score - x.score);
-    const later = (d) => +(((d[1] + d[2]) / 2).toFixed(1));
-    const change = (x, when) => (Math.abs(x) < 0.05 ? `even ${when}` : `${sgn(x)} ${when}`);
-    const profA = A ? (D.owners?.profiles || []).find((p) => p.roster_id === A.roster_id) : null;
-    const profB = B ? (D.owners?.profiles || []).find((p) => p.roster_id === B.roster_id) : null;
     return `
       <div class="controls pair">
         <label>Team A<select id="trade-a" aria-label="Team A">${teamOptions(A?.roster_id, "Choose a team")}</select></label>
         <label>Team B<select id="trade-b" aria-label="Team B">${teamOptions(B?.roster_id, "Choose a trade partner")}</select></label>
         ${selected ? `<button class="btn" data-clear="1">Clear</button>` : ""}
       </div>
-      ${A && B && selected ? tradeResult(A, B) : A && B ? `<p class="note">Tick players or picks on both sides to check a deal.</p>` : `<p class="note">Choose two teams to build a trade, or try a suggestion below.</p>`}
+      ${A && B && selected ? tradeResult(A, B) : A && B ? `<p class="note">Tick players or picks on both sides to check a deal.</p>` : `<p class="note">Choose two teams to build a trade.</p>`}
       ${A && B ? `
         <div class="cols" style="margin-top:6px">
           <div><h2>${esc(A.team)} gives</h2><div class="group">${assetList(A.roster_id, state.give, "give")}</div></div>
           <div><h2>${esc(B.team)} gives</h2><div class="group">${assetList(B.roster_id, state.get, "get")}</div></div>
         </div>
-        <div class="cols">
-          <div><h2>About ${esc(A.team)}</h2>${profA ? profileCard(profA, true) : ""}</div>
-          <div><h2>About ${esc(B.team)}</h2>${profB ? profileCard(profB, true) : ""}</div>
-        </div>
         ${(() => { const n = (D.trades || []).filter((tr) => involves(tr, A.roster_id) && involves(tr, B.roster_id)).length;
           return `<p class="note">${n ? `<a href="#trades" data-hist="${A.roster_id}" data-with="${B.roster_id}">See their ${plural(n, "past trade")} with each other</a>.` : "They haven't traded with each other before."}</p>`; })()}` : A && state.give.size ? `<h2>${esc(A.team)} gives</h2><div class="group">${assetList(A.roster_id, state.give, "give")}</div>` : ""}
-      <h2>Suggested trades${A ? ` for ${esc(A.team)}` : ""}${B ? ` with ${esc(B.team)}` : ""}<span class="count">${sugg.length}</span></h2>
-      <div class="group">${sugg.slice(0, A ? 8 : 15).map((f) => `
-        <div class="sugg">
-          <div class="gv">
-            ${A ? "" : `<div class="meta"><span>${teamHTML(f.team)} trades with ${teamHTML(f.partner)}</span></div>`}
-            <div>${A ? "Give" : `${esc(teamOf(f.team)?.team)} gives`} <b>${esc(f.give_label)}</b></div>
-            <div>${A ? "Get" : `${esc(teamOf(f.partner)?.team)} gives`} <b>${esc(f.get_label)}</b>${A && !B ? ` <span class="muted">from ${teamHTML(f.partner)}</span>` : ""}</div>
-            <div class="meta"><span>${fmt(f.give_value)} for ${fmt(f.get_value)}</span>${f.market_label ? `<span>Market: ${f.market_label === "even" ? "even" : "fair"}</span>` : ""}<span>${esc(teamOf(f.team)?.team)} ${change(later(f.my_delta), "later")}</span><span>${esc(teamOf(f.partner)?.team)} ${change(f.partner_buying ? f.their_delta[0] : later(f.their_delta), f.partner_buying ? "now" : "later")}</span></div>
-          </div>
-          <button class="btn" data-load="${esc(f.id)}">Try it</button>
-        </div>`).join("") || `<div class="empty">No fair deals found${A ? " for this team" : ""}.</div>`}</div>
       ${selected ? `<button class="tray" type="button" data-totop="1"><span>${esc(A?.team || "Team A")} <b>${fmt(pkgValue([...state.give].map(assetValue)))}</b>, ${esc(B?.team || "Team B")} <b>${fmt(pkgValue([...state.get].map(assetValue)))}</b></span><span>${A && B ? "See result" : "Choose teams"}</span></button>` : ""}
       ${how("How trades are judged", [
-        `A package is worth less than the sum of its parts, because only so many players start: two equal players count as ${f1(Math.pow(2, 1 / pkgP()))} of one. ${(D.meta?.package?.trades || 0) >= (D.meta?.package?.needed || 30) ? `That rate is fitted to this league's own trades (${D.meta.package.trades} with two or more pieces on a side, at the values of their day).` : `Once this league has ${D.meta?.package?.needed || 30} trades with two or more pieces on a side made since daily values began (${D.meta?.package?.trades || 0} so far), the rate is fitted to them.`} A trade is even within 10% by value. A side that ends up over the roster limit loses the value of the players it would have to cut; suggested trades count that too.`,
-        `<b>Would they accept?</b> prices the trade the way real managers do. It was fitted on 619 real trades from Sleeper dynasty leagues like this one (1 QB, 10 to 14 teams) and checked by an independent review: FantasyCalc values (which are built from real trades), a 2028 1st worth about a third more than FantasyCalc says, QBs 10% more and RBs 8% less, and two equal pieces counting as ${f1(Math.pow(2, 1 / (D.meta?.market?.p || 1.53)))} of one. Half of real trades are within about 19% by this measure and 80% within about 42%. It's about whether a deal gets accepted; the verdict above says who comes out ahead at today's values, with this app's packaging and roster costs. Suggested trades are ones the market check calls even or fair that don't cost you by value.`,
+        `A package is worth less than the sum of its parts, because only so many players start: two equal players count as ${f1(Math.pow(2, 1 / pkgP()))} of one. ${(D.meta?.package?.trades || 0) >= (D.meta?.package?.needed || 30) ? `That rate is fitted to this league's own trades (${D.meta.package.trades} with two or more pieces on a side, at the values of their day).` : `Once this league has ${D.meta?.package?.needed || 30} trades with two or more pieces on a side made since daily values began (${D.meta?.package?.trades || 0} so far), the rate is fitted to them.`} A trade is even within 10% by value. A side that ends up over the roster limit loses the value of the players it would have to cut.`,
         `Worth to each team weighs each player's value by when it comes: the part from this season counts by the team's playoff odds (from 0.4 for a team that's out to 1.6 for a lock; nothing once the trade deadline has passed, since a deal then waits for the offseason), later seasons count a little more for rebuilding teams and a little less for teams going for it. Picks are all later value. The same trade can help both teams.`,
         `This-season odds come from ${SIM_N.toLocaleString()} simulated seasons, player by player: each week every player plays or not (byes, injuries), each team starts its best available players, and each starter's score varies around his projection. The trade is applied and the same seasons replayed, so the change in playoff and title odds is the trade's effect.`,
         `Lineup change compares each team's best possible starting lineup before and after, in points per week: now (injured players left out), next season, and in two seasons.`,
-        `Suggestions are worked out for every team: fair deals that move the team toward its window and help the partner's. Teams chasing the playoffs must get better now, everyone else over the next two seasons.`,
       ])}`;
   }
 
   // ---------------------------------------------------------------- Owners
-  const SELLERS = new Set(["reload", "rebuild"]);
-  const BUYERS = new Set(["sustain", "allin", "run"]);
   const daysAgo = (ms) => (ms ? Math.max(0, Math.round((Date.now() - ms) / 86400000)) : null);
   const agoText = (d) => (d == null ? "no moves yet" : d === 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`);
-  const posList = (o, none = "none") => Object.entries(o || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(k)} ${esc(v)}`).join(", ") || none;
   const MOVE_NAME = { trade: "trade", waiver: "waiver claim", free_agent: "free-agent add", commissioner: "commissioner move" };
 
-  // Plain-language advice for approaching a manager, from their plan, needs and trade history.
-  function scoutTips(p) {
-    const sc = p.scout || {};
-    const P = (D.plan || {})[p.roster_id];
-    const tips = [];
-    const dl = D.meta?.settings?.trade_deadline;
-    if (P?.strategy) {
-      const key = P.strategy.key, tgt = P.strategy.target_season;
-      const holes = (P.years?.[0]?.holes || []).map((h) => h.slot);
-      const holesLater = ((P.years || []).find((y) => y.season === tgt)?.holes || []).map((h) => h.slot);
-      const sells = (P.sell || []).slice(0, 2).map((c) => c.name);
-      if (key === "run") {
-        tips.push(`Making a run with a lineup that fades after this season: they'll add cheap veteran starters${holes.length ? ` at ${holes.join(", ")}` : ""} but shouldn't pay in firsts. Their future picks may be gettable.`);
-      } else if (key === "climb") {
-        tips.push(`Competing now but built for ${tgt}: open to cheap upgrades${holes.length ? ` at ${holes.join(", ")}` : ""}, holding on to picks and young players.`);
-      } else if (BUYERS.has(key)) {
-        tips.push(`Buying for ${tgt}${holes.length ? `, thinnest at ${holes.join(", ")}` : ""}: pitch a starter there for picks or young players${dl ? ` before the week ${dl} deadline` : ""}.`);
-      } else if (SELLERS.has(key)) {
-        tips.push(`Building for ${tgt}: likely to sell veterans${sells.length ? ` like ${sells.join(" and ")}` : ""}. Lead with picks or players 24 and under${holesLater.length ? `; they'll want help at ${holesLater.join(", ")}` : ""}.`);
-      } else if (key === "deadline") {
-        tips.push(`On the playoff bubble: they could buy or sell by week ${dl}. Offer both ways${sells.length ? ` (their veterans: ${sells.join(", ")})` : ""}.`);
-      } else {
-        tips.push(`Aiming at ${tgt}: they want young starters${holesLater.length ? ` at ${holesLater.join(", ")}` : ""} and won't spend their future on this season.`);
-      }
-    }
-    if (sc.got_age && sc.gave_age) {
-      const d = sc.gave_age - sc.got_age;
-      if (d >= 2) tips.push(`Trades for youth: players they get are ${d.toFixed(1)} years younger on average than what they give. Young players open doors.`);
-      else if (d <= -2) tips.push(`Trades for veterans: they take on players ${(-d).toFixed(1)} years older than they give. Your aging starters fit here.`);
-    }
-    const pc = sc.pieces || {};
-    if (p.trades >= 3 && pc.got && pc.gave) {
-      if (pc.gave - pc.got >= 0.5) tips.push(`Consolidates: gives ${pc.gave} pieces for ${pc.got} on average. Ask for their depth for one of your stars.`);
-      else if (pc.got - pc.gave >= 0.5) tips.push(`Splits stars into depth: takes ${pc.got} pieces for ${pc.gave}. Offer two good players for one of theirs.`);
-    }
-    const pk = sc.picks || {};
-    if ((pk.firsts_gave || 0) - (pk.firsts_got || 0) >= 2) tips.push(`Has traded away ${pk.firsts_gave} first-round picks (got ${pk.firsts_got}): their firsts are on the table.`);
-    else if ((pk.firsts_got || 0) - (pk.firsts_gave || 0) >= 2) tips.push(`Collects first-round picks (got ${pk.firsts_got}, gave ${pk.firsts_gave}): expect them to ask for picks.`);
-    if (sc.avg_margin != null && p.trades >= 3) {
-      if (sc.avg_margin >= 400) tips.push(`Comes out ahead: +${fmt(sc.avg_margin)} per trade at today's values. Expect hard bargaining.`);
-      else if (sc.avg_margin <= -400) tips.push(`Past trades have favored their partners (${fmt(sc.avg_margin)} per trade at today's values).`);
-    }
-    const d = daysAgo(sc.last_move);
-    if (d != null && d >= 21) tips.push(`No moves in ${d} days: may be slow to answer.`);
-    else if ((sc.moves_30d || 0) >= 8) tips.push(`Very active (${sc.moves_30d} moves in 30 days): likely to answer quickly.`);
-    if (sc.timing && sc.timing.offseason + sc.timing.in_season >= 4 && sc.timing.offseason / (sc.timing.offseason + sc.timing.in_season) >= 0.7) {
-      tips.push("Does most trading in the offseason.");
-    }
-    return tips.slice(0, 5);
-  }
-
-  // Compact card (trade lab "About" panels).
-  function profileCard(p, compactCard = false) {
-    const sc = p.scout || {};
-    const r = sc.trade_record || {};
-    const tips = scoutTips(p).slice(0, 3);
-    return `
-      <div class="group pad">
-        ${compactCard ? "" : `<div class="entry-head"><b>${esc(p.team)}${userTag(p.owner)}</b>${winChip(p.window)}</div>`}
-        ${(p.tags || []).length ? `<div class="tags">${p.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}
-        ${tips.length ? `<ul class="tips">${tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
-        <dl class="facts">
-          <dt>Trades</dt><dd>${p.trades ? `${r.won}–${r.lost}–${r.even} (won, lost, even), net <span class="${signCls(p.trade_net)}">${signed(p.trade_net)}</span>. <a href="#trades" data-hist="${p.roster_id}">See them</a>` : "none yet"}</dd>
-          <dt>Last move</dt><dd>${agoText(daysAgo(sc.last_move))}</dd>
-        </dl>
-        <p class="note"><a href="#owners" data-mgr="${p.roster_id}">Full scouting report</a></p>
-      </div>`;
-  }
-
-  function mgrSection(title, body) {
-    return body ? `<section class="mgr-sec"><h3>${title}</h3>${body}</section>` : "";
-  }
-
-  // Trades in the manager's other Sleeper leagues: tendencies only (other formats, so no values).
-  function elsewhereBlock(e) {
-    if (!e || !e.leagues_in) return "";
-    const types = e.league_types || {};
-    const where = [types.dynasty ? plural(types.dynasty, "dynasty or keeper league") : "", types.redraft ? plural(types.redraft, "redraft league") : ""].filter(Boolean).join(" and ");
-    if (!e.trades) return `<h2>In their other leagues</h2><p class="note">No trades in their ${where} on Sleeper.</p>`;
-    const statRow = (label, value, note = "") => `<div class="stat"><span>${label}</span><b>${value}</b>${note ? `<small>${note}</small>` : ""}</div>`;
-    const pk = e.picks || {}, pc = e.pieces || {}, tm = e.timing || {};
-    const ages = e.got_age != null && e.gave_age != null ? `${e.got_age} / ${e.gave_age}` : "–";
-    return `
-      <h2>In their other leagues</h2>
-      <div class="group pad">
-        <p class="note" style="margin:0 0 10px">${plural(e.trades, "trade")} across ${where} (${e.dynasty_trades || 0} dynasty, ${e.redraft_trades || 0} redraft). Shown for habits only: those leagues use other formats, so the trades aren't valued.</p>
-        <div class="stats">
-          ${statRow("Trades per league", e.per_league ?? "–", "per league-season")}
-          ${statRow("Pieces per deal", pc.got != null ? `${pc.got} / ${pc.gave}` : "–", "get / give")}
-          ${statRow("Player age", ages, "get / give, dynasty only")}
-          ${statRow("Picks", `${pk.got || 0} / ${pk.gave || 0}`, `firsts ${pk.firsts_got || 0} / ${pk.firsts_gave || 0}`)}
-          ${statRow("When", `${tm.in_season || 0} / ${tm.offseason || 0}`, "in season / offseason")}
-        </div>
-        <dl class="facts">
-          <dt>Gets</dt><dd>${posList(e.got_pos, "–")}</dd>
-          <dt>Gives</dt><dd>${posList(e.gave_pos, "–")}</dd>
-        </dl>
-      </div>`;
-  }
   function scoutReport(p) {
     const sc = p.scout || {};
     const P = (D.plan || {})[p.roster_id];
     const t = teamOf(p.roster_id);
     const r = sc.trade_record || {};
-    const pk = sc.picks || {};
-    const pc = sc.pieces || {};
-    const tm = sc.timing || {};
-    const y0 = P?.years?.[0], ytgt = (P?.years || []).find((y) => y.season === P?.strategy?.target_season);
-    const spot = (x) => `<li><b>${esc(x.slot)}</b> ${x.name ? `${esc(x.name)} ` : ""}<span class="muted">${f1(x.ppg)} ppg vs ${f1(x.median)} league median</span></li>`;
-    const needs = [
-      y0?.holes?.length ? `<p class="lbl">This season</p><ul class="spots">${y0.holes.map(spot).join("")}</ul>` : "",
-      ytgt && ytgt !== y0 && ytgt.holes?.length ? `<p class="lbl">${ytgt.season} (their target)</p><ul class="spots">${ytgt.holes.map(spot).join("")}</ul>` : "",
-      (!ytgt || ytgt === y0) && P?.years?.[1]?.holes?.length ? `<p class="lbl">Next season</p><ul class="spots">${P.years[1].holes.map(spot).join("")}</ul>` : "",
-      y0?.strong?.length ? `<p class="lbl">Deep at</p><ul class="spots">${y0.strong.map((x) => `<li><b>${esc(x.slot)}</b> ${esc(x.name || "")} <span class="up">+${f1(x.gap)}</span></li>`).join("")}</ul>` : "",
-    ].join("");
-    const moves = (P?.sell || []).slice(0, 5);
-    const chips = (P?.chips || []).slice(0, 3);
     const d = daysAgo(sc.last_move);
     const cur = (sc.seasons || []).find((x) => !x.complete);
     const statRow = (label, value, note = "") => `<div class="stat"><span>${label}</span><b>${value}</b>${note ? `<small>${note}</small>` : ""}</div>`;
-    const ages = sc.got_age && sc.gave_age ? `${f1(sc.got_age)} / ${f1(sc.gave_age)}` : "–";
     return `
       <section class="mgr-head">
         <p class="who">${esc(t?.team || p.team)}${userTag(p.owner)} ${winChip(p.window)}</p>
         <h2>${esc(P?.strategy?.title || "Manager")}</h2>
         <p class="lede">${t ? `${record(t)}, ${pct(t.p_playoffs)} playoff odds. ` : ""}Last move ${agoText(d)}${sc.last_move_type ? ` (${esc(MOVE_NAME[sc.last_move_type] || sc.last_move_type)})` : ""}; ${plural(sc.moves_30d || 0, "move")} in the last 30 days.</p>
-        ${(p.tags || []).length ? `<div class="tags">${p.tags.map((x) => `<span class="tag">${esc(x)}</span>`).join("")}</div>` : ""}
         <div class="mgr-actions">
           <button class="btn primary" data-tradewith="${p.roster_id}">Build a trade with them</button>
           <a class="btn" href="#trades" data-hist="${p.roster_id}">Their ${plural(p.trades, "trade")}</a>
           <a class="btn" href="#plan" data-roster="${p.roster_id}">Their plan</a>
         </div>
       </section>
-      ${(() => { const tips = scoutTips(p); return tips.length ? `<h2>How to approach them</h2><div class="group pad"><ul class="tips big">${tips.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""; })()}
-      <div class="cols">
-        <div>
-          <h2>What they need</h2>
-          <div class="group pad">${needs || `<p class="note">No weak spots against the league median.</p>`}</div>
-        </div>
-        <div>
-          <h2>What they'd move</h2>
-          <div class="group">${moves.map((c) => planRow(c, [esc(c.reason)])).join("")}
-            ${chips.map((c) => `<div class="pick"><span class="slot">${c.season}</span><span><span class="pname">Round ${c.round}${c.own ? "" : ` <span class="muted">from ${esc(c.from)}</span>`}</span><span class="meta"><span>${c.exp_slot ? `about ${slotLabel(c.round, c.exp_slot)}` : ""}</span></span></span><span class="val"><b>${fmt(c.value)}</b></span></div>`).join("")}
-            ${!moves.length && !chips.length ? `<div class="empty">Nothing obvious to pry loose.</div>` : ""}</div>
-        </div>
-      </div>
       <h2>How they trade</h2>
       <div class="group pad">
         <div class="stats">
           ${statRow("Record", p.trades ? `${r.won}–${r.lost}–${r.even}` : "–", "won, lost, even")}
-          ${statRow("Net value", p.trades ? signed(p.trade_net) : "–", sc.avg_margin != null ? `${signed(sc.avg_margin)} per trade` : "")}
-          ${statRow("Pieces per deal", pc.got != null ? `${pc.got} / ${pc.gave}` : "–", "get / give")}
-          ${statRow("Player age", ages, "get / give")}
-          ${statRow("Picks", `${pk.got || 0} / ${pk.gave || 0}`, `firsts ${pk.firsts_got || 0} / ${pk.firsts_gave || 0}`)}
-          ${statRow("When", `${tm.in_season || 0} / ${tm.offseason || 0}`, "in season / offseason")}
+          ${statRow("Net value", p.trades ? signed(p.trade_net) : "–", "at today's values")}
         </div>
         <dl class="facts">
-          <dt>Gets</dt><dd>${posList(sc.got_pos)}</dd>
-          <dt>Gives</dt><dd>${posList(sc.gave_pos)}</dd>
-          ${(sc.vs || []).length ? `<dt>Partners</dt><dd><ul class="partners">${sc.vs.slice(0, 6).map((x) => `<li><span>${nameHTML(x.team)}</span><span class="muted">${plural(x.n, "trade")}</span><b class="${signCls(x.net)}">${signed(x.net)}</b></li>`).join("")}</ul></dd>` : ""}
           ${sc.best_trade ? `<dt>Best / worst</dt><dd><span class="up">${signed(sc.best_margin)}</span> / <span class="${signCls(sc.worst_margin)}">${signed(sc.worst_margin)}</span> <a href="#trades" data-hist="${p.roster_id}" data-histsort="best">see them</a></dd>` : ""}
         </dl>
       </div>
-      ${elsewhereBlock(sc.elsewhere)}
       <div class="cols">
         <div>
           <h2>Track record</h2>
@@ -1300,7 +1059,6 @@
           ${sc.rookie_score != null ? `<p class="note">Their picks are worth ${Math.round(sc.rookie_score * 100)}% of what the league's picks in the same rounds are worth today.</p>` : ""}
           <dl class="facts" style="margin-top:8px">
             <dt>Waivers</dt><dd>${p.waiver_adds} claims, ${p.fa_adds} free-agent adds, $${fmt(p.faab_spent)} FAAB this season${p.max_bid ? ` (top bid $${fmt(p.max_bid)})` : ""}</dd>
-            ${Object.keys(p.draft_mix_other_leagues || {}).length ? `<dt>Elsewhere</dt><dd>Early picks in ${p.other_leagues} other leagues: ${Object.entries(p.draft_mix_other_leagues).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(k)} ${Math.round(v * 100)}%`).join(", ")}</dd>` : ""}
           </dl>
         </div>
       </div>`;
@@ -1327,10 +1085,9 @@
       ${scoutReport(p)}
       <h2>All managers<span class="count">${O.profiles.length}</span></h2>
       ${sortableTable("owners", cols, O.profiles, { key: "trades", dir: -1 }, (x) => (x.roster_id === p.roster_id ? "me" : ""))}
-      ${how("How the scouting reports work", [
-        `Built from every trade, waiver claim and draft in this league's history. Trade results count each player's banked value (his starts for the team since the trade) plus what's left of his value, with used draft picks counted as the player taken (or, for picks flipped before the draft, the slot's worth); a trade is even within 10%. "Pieces per deal" and "player age" compare what they get with what they give.`,
-        `Trades in their other Sleeper leagues (dynasty, keeper and redraft) show their habits: how often they trade, which positions they buy and sell, 2-for-1s, and, from dynasty and keeper leagues only, player ages and draft picks. Those leagues use other formats, so their trades are never valued or counted in the record above; the tags (like "Trades for youth" or "Consolidates") use both.`,
-        `Needs and players they'd move come from their team plan (the Plan tab): weak spots are starting slots below the league's median starter. Lineups is points scored as a share of the best lineup they could have started. Advice is generated from all of this; treat it as a starting point.`,
+      ${how("How the manager pages work", [
+        `Built from every trade, waiver claim and draft in this league's history on Sleeper. Trade results count each player's banked value (his starts for the team since the trade) plus what's left of his value, with used draft picks counted as the player taken (or, for picks flipped before the draft, the slot's worth); a trade is even within 10%.`,
+        `Lineups is points scored as a share of the best lineup they could have started.`,
       ])}`;
   }
 
@@ -1745,16 +1502,6 @@
       const el = document.getElementById("trade-result") || document.getElementById(state.team ? "trade-b" : "trade-a");
       el?.scrollIntoView({ behavior: "smooth", block: "center" });
       if (el?.tagName === "SELECT") el.focus();
-    }
-    const ld = t.closest("[data-load]");
-    if (ld) {
-      const f = (D.finder || []).find((x) => x.id === ld.dataset.load);
-      if (f) {
-        setTeam(f.team); state.partner = f.partner;
-        state.give.clear(); state.get.clear();
-        f.give.forEach((k) => state.give.add(k)); f.get.forEach((k) => state.get.add(k));
-        route();
-      }
     }
   });
   document.addEventListener("change", (e) => {
