@@ -16,7 +16,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_database_round_trip(self):
         order = ["Restore database", "Restore from backup if the cache is gone", "Unpack database", "Refresh data",
-                 "Pack database", "Save database", "Back up database", "Upload app"]
+                 "Pack database", "Save database", "Upload app"]
         steps = self.steps["build"]
         for name in order:
             self.assertIn(name, steps)
@@ -25,7 +25,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_save_only_after_success(self):
         for s in self.jobs["build"]["steps"]:
-            if s.get("name") in ("Pack database", "Save database", "Back up database"):
+            if s.get("name") in ("Pack database", "Save database"):
                 self.assertEqual(s.get("if"), "success()")
 
     def test_checkpoint_before_packing(self):
@@ -53,7 +53,9 @@ class WorkflowTest(unittest.TestCase):
                     self.assertRegex(ref, r"^[0-9a-f]{40}$", s["uses"])
 
     def test_no_secrets_needed(self):
-        self.assertNotIn("secrets.", WF.read_text())
+        # only the optional token for restoring a lost database from the private backup
+        import re
+        self.assertEqual(set(re.findall(r"secrets\.([A-Z_]+)", WF.read_text())), {"BACKUP_TOKEN"})
 
     def test_quick_runs_cover_game_nights(self):
         crons = [c["cron"] for c in self.wf[True]["schedule"]]     # yaml reads "on" as True
@@ -62,9 +64,12 @@ class WorkflowTest(unittest.TestCase):
         for d in ("0,1,6", "2,5"):
             self.assertIn(d, days)
 
-    def test_weekly_backup_only_from_the_full_run(self):
-        step = next(s for s in self.jobs["build"]["steps"] if s.get("id") == "weekly")
-        self.assertIn("17 9 * * *", step["run"])
+    def test_no_backup_in_this_repo(self):
+        # the database is never uploaded here: this repo and its artifacts are public
+        self.assertNotIn("dynasty.db", " ".join(str(s.get("with", {}).get("path", "")) for s in self.jobs["build"]["steps"]
+                                                 if "upload-artifact" in str(s.get("uses"))))
+        restore = next(s for s in self.jobs["build"]["steps"] if s.get("name") == "Restore from backup if the cache is gone")
+        self.assertIn("exit 1", restore["run"])          # never starts over silently
 
     def test_lock_workflow(self):
         lock = yaml.safe_load((WF.parent / "lock.yml").read_text())

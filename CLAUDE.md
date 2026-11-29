@@ -13,7 +13,9 @@ Anyone in the league can read both.
 - **What stays in or comes out of the app is the owner's decision.** Ask before adding a new kind
   of advice or recommendation, and before removing a feature.
 - No secrets in this repo: no tokens, keys, passwords or PINs, in code, docs, commits or workflow
-  files. The workflows need none.
+  files. The only secret the workflows use is the optional `BACKUP_TOKEN` (set in repo settings).
+- The database is never uploaded here (artifacts of a public repo are public). It lives in the
+  Actions cache; backups are kept privately and restored only if the cache is lost.
 
 ## Working here
 

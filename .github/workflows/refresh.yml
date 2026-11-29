@@ -35,7 +35,6 @@ jobs:
     timeout-minutes: 75
     permissions:
       contents: read
-      actions: read      # find the newest database backup if the cache is ever lost
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -59,8 +58,10 @@ jobs:
         run: python -m unittest discover -s tests
 
       # The database lives in the Actions cache between runs. It holds history that can't be
-      # downloaded again (daily values, rosters over time), so if the cache is ever lost the newest
-      # backup artifact is restored instead of starting over.
+      # downloaded again (daily values, rosters over time). Backups are kept privately, not in this
+      # public repo: if the cache is ever lost, the newest one is restored from the private backup
+      # repo (repository variable BACKUP_REPO, read with secret BACKUP_TOKEN). Without those the run
+      # stops rather than start over, so the history isn't replaced by an empty database.
       - name: Restore database
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
@@ -70,23 +71,25 @@ jobs:
 
       - name: Restore from backup if the cache is gone
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.BACKUP_TOKEN }}
+          BACKUP_REPO: ${{ vars.BACKUP_REPO }}
         run: |
           if [ -f data/dynasty.db.gz ] || [ -f data/dynasty.db ]; then exit 0; fi
-          # newest unexpired backup of either kind (each name listed on its own, newest first)
-          id=$(for n in dynasty-db dynasty-db-weekly; do
-                 gh api "repos/${{ github.repository }}/actions/artifacts?name=$n&per_page=20" \
-                   -q '.artifacts[] | select(.expired==false) | "\(.created_at) \(.id)"'
-               done | sort -r | head -1 | cut -d" " -f2)
+          if [ -z "$GH_TOKEN" ] || [ -z "$BACKUP_REPO" ]; then
+            echo "::error::No database cache, and no private backup set up (BACKUP_REPO, BACKUP_TOKEN). Stopping so the history isn't lost."
+            exit 1
+          fi
+          id=$(gh api "repos/$BACKUP_REPO/actions/artifacts?name=dynasty-db-public&per_page=20" \
+                 -q '.artifacts[] | select(.expired==false) | "\(.created_at) \(.id)"' | sort -r | head -1 | cut -d" " -f2)
           if [ -z "$id" ]; then
-            echo "::warning::No database cache and no backup: this run starts from scratch"
-            exit 0
+            echo "::error::No database cache and no private backup found. Stopping so the history isn't lost."
+            exit 1
           fi
           mkdir -p data
-          gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > db.zip
+          gh api "repos/$BACKUP_REPO/actions/artifacts/$id/zip" > db.zip
           unzip -o db.zip -d data
           rm db.zip
-          echo "::notice::Database restored from backup artifact $id"
+          echo "::notice::Database restored from the private backup"
 
       - name: Unpack database
         run: |
@@ -154,28 +157,6 @@ jobs:
         with:
           path: data
           key: dbz-${{ github.run_id }}
-
-      # Backups for when the cache is lost: one a day kept 7 days, and Sunday's kept 90 days.
-      - name: Back up database
-        if: success()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        with:
-          name: dynasty-db
-          path: data/dynasty.db.gz
-          retention-days: 7
-
-      - name: Check for the weekly backup
-        id: weekly
-        # only Sunday's daily full run (quick runs every 2 hours on Sundays would each add a copy)
-        run: echo "sunday=$([ "$(date -u +%u)" = 7 ] && [ "${{ github.event.schedule }}" = "17 9 * * *" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-
-      - name: Back up database (weekly, 90 days)
-        if: success() && steps.weekly.outputs.sunday == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        with:
-          name: dynasty-db-weekly
-          path: data/dynasty.db.gz
-          retention-days: 90
 
       - name: Collect data snapshot
         if: success()

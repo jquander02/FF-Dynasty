@@ -276,12 +276,12 @@ Build and deployment → Source: GitHub Actions**. Then re-run the workflow from
 
 The database is kept between runs in GitHub's Actions cache. It holds history that can't be
 downloaded again (the daily values behind "On the day" and the value trends, rosters over time),
-so every run also saves it as an artifact (`dynasty-db`, kept 7 days) and Sunday's runs as
-`dynasty-db-weekly` (one per week, from Sunday's full run, kept 90 days). If the cache is ever cleared, the next run restores the newest
-backup before refreshing. Actions minutes are free and unlimited for public repos.
+so it's backed up, but privately: this repo is public, and so are its artifacts. If the cache
+is ever cleared, the next run restores the newest private backup (repository variable
+`BACKUP_REPO`, secret `BACKUP_TOKEN`); without them it stops rather than start over. Actions minutes are free and unlimited for public repos.
 
 The workflow runs as three jobs with only the permissions each needs: build (read-only: tests,
-refresh, backups), snapshot (writes the site-data branch; can't block the deploy) and deploy
+refresh), snapshot (writes the site-data branch; can't block the deploy) and deploy
 (GitHub Pages). Actions are pinned to commits. After changing `requirements.txt`, run the "Lock
 dependencies" workflow: it commits a hash-pinned `requirements.lock`, and the refresh then installs
 exactly those hash-checked packages.
