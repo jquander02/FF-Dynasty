@@ -43,12 +43,20 @@ class TrackerTest(unittest.TestCase):
                                       "roster_id": 3, "player_id": "p1"}])
         s.commit()
 
+    def build(self, failed: bool) -> dict:
+        old = tracker.INCLUDE_FAILED_CLAIMS
+        tracker.INCLUDE_FAILED_CLAIMS = failed
+        try:
+            return tracker.build(self.store, TEAMS)
+        finally:
+            tracker.INCLUDE_FAILED_CLAIMS = old
+
     def tearDown(self):
         self.store.close() if hasattr(self.store, "close") else None
         self.tmp.cleanup()
 
     def test_every_move_newest_first(self):
-        r = tracker.build(self.store, TEAMS)
+        r = self.build(failed=False)
         self.assertEqual(r["players"]["p1"], ["Pat One", "WR"])
         p1 = r["moves"]["p1"]
         self.assertEqual([m["type"] for m in p1], ["free_agent", "trade", "waiver", "draft"])
@@ -64,18 +72,12 @@ class TrackerTest(unittest.TestCase):
         # Bravo cut p3 to make room in the same trade: that stays a drop
         self.assertEqual([(m["type"], m["kind"], m["to"]) for m in r["moves"]["p3"]], [("trade", "drop", "Bravo")])
 
-    def test_failed_claims_left_out(self):
-        r = tracker.build(self.store, TEAMS)
+    def test_failed_claims_only_when_asked(self):
+        r = self.build(failed=False)
         self.assertFalse(any(m["status"] == "failed" for m in r["moves"]["p1"]))
-        old = tracker.INCLUDE_FAILED_CLAIMS
-        tracker.INCLUDE_FAILED_CLAIMS = True
-        try:
-            r = tracker.build(self.store, TEAMS)
-        finally:
-            tracker.INCLUDE_FAILED_CLAIMS = old
+        r = self.build(failed=True)
         lost = [m for m in r["moves"]["p1"] if m["status"] == "failed"]
         self.assertEqual([(m["to"], m["amount"]) for m in lost], [("Charlie", 80)])
-
 
 if __name__ == "__main__":
     unittest.main()
