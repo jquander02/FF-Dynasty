@@ -19,7 +19,7 @@
     pickTeam: "all", valOwner: "all", valPos: "ALL", valQuery: "", valLimit: 100,
     valSort: "val", rosterSort: "val", pickSort: "slot",
     histTeam: "all", histWith: "all", histSort: "new", mgr: null, tradeView: "total",
-    track: null, trackQuery: "",   // player tracker: the player shown, and the search text
+    track: null, trackQuery: "", trackKind: "all", trackLimit: 50,   // player tracker: player shown (from the hash), search, filter
     sort: {},              // per-table column sort: id -> {key, dir}
     lastFocus: null,
   };
@@ -1324,6 +1324,10 @@
         <div class="move"><span class="k ${cls}">${mark}</span>${what}</div>
       </div>`;
   }
+  // what kind of move, for the filter and the counts: a trade, an add (waiver claim or free agent,
+  // failed claims included), a drop, or a draft pick
+  const trackCat = (m) => (m.type === "draft" ? "draft" : m.type === "trade" && m.kind === "add" ? "trade" : m.kind === "drop" ? "drop" : "add");
+  const TRACK_KINDS = [["all", "All"], ["trade", "Trades"], ["add", "Adds"], ["drop", "Drops"], ["draft", "Draft"]];
   function trackSummary(list) {
     const n = (f) => list.filter(f).length;
     const bids = list.filter((m) => m.status !== "failed" && m.type === "waiver" && m.amount != null).map((m) => m.amount);
@@ -1339,34 +1343,65 @@
     const q = state.trackQuery.trim().toLowerCase();
     let ids = Object.keys(all);
     if (q) ids = ids.filter((pid) => trackName(pid).toLowerCase().includes(q));
-    ids.sort((a, b) => all[b].length - all[a].length || (all[b][0]?.ts || 0) - (all[a][0]?.ts || 0));
     if (!ids.length) return `<p class="note">No moves on record for a player named "${esc(state.trackQuery)}".</p>`;
-    return `<ul class="track-list">${ids.slice(0, q ? 40 : 15).map((pid) => `
-        <li><button class="linkish" data-track="${esc(pid)}"><span class="pos ${esc(trackPos(pid))}">${esc(trackPos(pid) || "?")}</span>${esc(trackName(pid))}</button>
-          <span class="muted">${plural(all[pid].length, "move")}</span></li>`).join("")}</ul>`;
+    const rows = ids.map((pid) => {
+      const list = all[pid];
+      const n = (c) => list.filter((m) => trackCat(m) === c).length;
+      return { pid, name: trackName(pid), pos: trackPos(pid), trades: n("trade"), addDrop: n("add") + n("drop"), total: list.length, last: list[0]?.ts || 0 };
+    });
+    const cols = [
+      { key: "name", label: "Player", value: (r) => r.name,
+        html: (r) => `<button class="linkish" data-track="${esc(r.pid)}"><span class="pos ${esc(r.pos)}">${esc(r.pos || "?")}</span>${esc(r.name)}</button>` },
+      { key: "trades", label: "Trades", num: 1, value: (r) => r.trades, html: (r) => r.trades || `<span class="muted">0</span>` },
+      { key: "adddrop", label: "Adds/drops", num: 1, value: (r) => r.addDrop, html: (r) => r.addDrop || `<span class="muted">0</span>` },
+      { key: "total", label: "Total", num: 1, value: (r) => r.total, html: (r) => `<b>${r.total}</b>` },
+      { key: "last", label: "Last move", num: 1, wide: 1, value: (r) => r.last,
+        html: (r) => (r.last ? new Date(r.last).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "2-digit" }) : "–") },
+    ];
+    const s = state.sort.tracker || { key: "total", dir: -1 };
+    const col = cols.find((c) => c.key === s.key) || cols[3];
+    rows.sort((a, b) => { const va = col.value(a), vb = col.value(b);
+      return (typeof va === "string" ? va.localeCompare(vb) : va - vb) * s.dir || b.total - a.total; });
+    const shown = rows.slice(0, state.trackLimit);
+    return `${sortableTable("tracker", cols, shown, { key: "total", dir: -1 })}
+      ${rows.length > shown.length ? `<div class="controls" style="margin-top:12px"><button class="btn block" data-trackmore="1">Show ${Math.min(50, rows.length - shown.length)} more of ${rows.length}</button></div>` : ""}`;
+  }
+  function trackPlayer(pid) {
+    const list = trackMoves(pid);
+    const kind = state.trackKind;
+    const count = (k) => (k === "all" ? list.length : list.filter((m) => trackCat(m) === k).length);
+    const shown = kind === "all" ? list : list.filter((m) => trackCat(m) === kind);
+    const p = byId[pid];
+    return `
+      <a class="back-link" href="#tracker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>All players</a>
+      <div class="track-head">
+        <h2>${esc(trackName(pid))} <span class="muted">${esc(trackPos(pid))}${p ? `, ${p.owner != null ? `on ${teamHTML(p.owner)}` : "free agent"}` : ""}</span></h2>
+        ${p ? `<button class="btn" data-player="${esc(pid)}">Player card</button>` : ""}
+      </div>
+      ${board(trackSummary(list))}
+      ${list.length ? `
+        <div class="controls">
+          <div class="seg" role="group" aria-label="Show moves">
+            ${TRACK_KINDS.filter(([k]) => k === "all" || count(k)).map(([k, l]) => `<button data-tk="${k}" class="${kind === k ? "on" : ""}" aria-pressed="${kind === k}">${l} <span class="seg-n">${count(k)}</span></button>`).join("")}
+          </div>
+        </div>
+        ${shown.length ? `<div class="group">${shown.map(trackLine).join("")}</div>` : `<p class="note">No ${esc(TRACK_KINDS.find(([k]) => k === kind)?.[1].toLowerCase())} for this player.</p>`}`
+      : `<p class="note">No moves on record: he's been on the same team since he joined the league, or never on a roster.</p>`}`;
   }
   function renderTracker() {
     if (!D.player_moves) return `<div class="empty"><b>No move history yet</b>The player tracker fills in after the next refresh.</div>`;
-    const pid = state.track;
-    const list = pid ? trackMoves(pid) : [];
+    if (state.track) return trackPlayer(state.track) + trackHow();
     return `
       <div class="controls">
         <input type="search" id="trk-search" placeholder="Find a player" value="${esc(state.trackQuery)}" aria-label="Find a player" autocomplete="off">
       </div>
-      ${pid ? `
-        <div class="track-head">
-          <h2>${esc(trackName(pid))} <span class="muted">${esc(trackPos(pid))}${byId[pid] ? `, ${byId[pid].owner != null ? `on ${teamHTML(byId[pid].owner)}` : "free agent"}` : ""}</span></h2>
-          ${byId[pid] ? `<button class="btn" data-player="${esc(pid)}">Player card</button>` : ""}
-        </div>
-        ${board(trackSummary(list))}
-        ${list.length ? `<div class="group">${list.map(trackLine).join("")}</div>` : `<p class="note">No moves on record: he's been on the same team since he joined the league, or never on a roster.</p>`}
-        <h2>${state.trackQuery ? "Matching players" : "Other players"}</h2>` : `<h2>${state.trackQuery ? "Matching players" : "Most moved players"}</h2>`}
       <div id="trk-results">${trackResults()}</div>
-      ${how("How the tracker works", [
-        `Every trade, waiver claim, free-agent add, drop and draft pick a player has been part of in this league, all seasons, from Sleeper's records. Newest first.`,
-        `Trades show what the player's old team got back. Waiver claims show the winning bid.`,
-      ])}`;
+      ${trackHow()}`;
   }
+  const trackHow = () => how("How the tracker works", [
+    `Every trade, waiver claim, free-agent add, drop and draft pick a player has been part of in this league, all seasons, from Sleeper's records. Newest first.`,
+    `Trades show what the player's old team got back. Waiver claims show the winning bid. Adds / drops counts waiver claims, free-agent adds and drops; Total also counts trades and draft picks.`,
+  ]);
   function renderHistory() {
     const cols = [
       { key: "season", label: "Season", value: (s) => Number(s.season), html: (s) => esc(s.season) },
@@ -1484,8 +1519,9 @@
   const FIRST_DIR = { rank: 1, team: 1, age: 1, champ: 1 };   // first tap: ascending for these, descending otherwise
   function route(keepScroll = false) {
     const y = window.scrollY;
-    const tab = (location.hash || "#league").slice(1);
+    const [tab, arg] = (location.hash || "#league").slice(1).split("/");
     let key = TABS[tab] ? tab : "league";
+    if (key === "tracker") state.track = arg ? decodeURIComponent(arg) : null;
     navs();
     view.innerHTML = D.meta ? subnav(key) + TABS[key]() : `<div class="empty"><b>Couldn't load league data</b>Check your connection, then tap the reload button at the top.</div>`;
     document.body.classList.toggle("has-tray", key === "trade" && (state.give.size > 0 || state.get.size > 0));
@@ -1525,13 +1561,15 @@
     }
     const tk = t.closest("[data-track]");
     if (tk) {
-      state.track = tk.dataset.track;
       state.lastFocus = null;
+      state.trackKind = "all";
       closeSheet();
-      if (location.hash === "#tracker") { rerender(); view.scrollIntoView?.({ block: "start" }); }
-      else location.hash = "#tracker";
+      location.hash = `#tracker/${encodeURIComponent(tk.dataset.track)}`;   // its own address: Back returns to the list
       return;
     }
+    const tkind = t.closest("[data-tk]");
+    if (tkind) { state.trackKind = tkind.dataset.tk; rerender(); return; }
+    if (t.closest("[data-trackmore]")) { state.trackLimit += 50; const box = document.getElementById("trk-results"); if (box) box.innerHTML = trackResults(); return; }
     const tf = t.closest("[data-tradefor]");
     if (tf) {
       const id = tf.dataset.tradefor, owner = byId[id]?.owner ?? null;
@@ -1617,6 +1655,7 @@
     if (e.target.id === "val-search") { state.valQuery = e.target.value; state.valLimit = 100; refreshValues(); }
     if (e.target.id === "trk-search") {
       state.trackQuery = e.target.value;
+      state.trackLimit = 50;
       const box = document.getElementById("trk-results");
       if (box) box.innerHTML = trackResults();
     }

@@ -566,7 +566,7 @@ td small.rk { display: block; font-size: 11px; color: var(--muted); }
 .market-check.even, .market-check.fair { border-left: 3px solid var(--good, #2e8b57); }
 
 /* Player tracker */
-.track-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.track-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .track-head h2 .muted { font-weight: 400; font-size: 14px; }
 .track-list { list-style: none; margin: 0; padding: 0; }
 .track-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
@@ -575,3 +575,7 @@ td small.rk { display: block; font-size: 11px; color: var(--muted); }
 .linkish:hover { text-decoration: underline; }
 .track-move .move .muted { font-size: 13px; }
 .k.muted { color: var(--muted); }
+.back-link { display: inline-flex; align-items: center; gap: 4px; margin: 2px 0 10px; padding: 6px 10px 6px 4px; color: var(--turf); font-weight: 600; text-decoration: none; border-radius: 8px; }
+.back-link svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.back-link:hover { background: var(--line); }
+.seg-n { opacity: 0.65; font-variant-numeric: tabular-nums; margin-left: 2px; }
