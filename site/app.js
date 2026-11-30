@@ -10,7 +10,7 @@
   const POS_ORDER = ["QB", "RB", "WR", "TE", "K", "DEF"];
   const SKILLPOS = ["QB", "RB", "WR", "TE"];
   const FILES = ["meta", "teams", "history", "trades", "rosters", "picks", "activity", "values", "plan", "owners",
-                 "weekly", "schedule", "sim"];
+                 "weekly", "schedule", "sim", "player_moves"];
 
   const state = {
     team: null,            // the team being viewed on Team / Plan, and "Team A" in the trade lab
@@ -19,6 +19,7 @@
     pickTeam: "all", valOwner: "all", valPos: "ALL", valQuery: "", valLimit: 100,
     valSort: "val", rosterSort: "val", pickSort: "slot",
     histTeam: "all", histWith: "all", histSort: "new", mgr: null, tradeView: "total",
+    track: null, trackQuery: "",   // player tracker: the player shown, and the search text
     sort: {},              // per-table column sort: id -> {key, dir}
     lastFocus: null,
   };
@@ -1300,6 +1301,72 @@
         ${t.moves.map(line).join("")}
       </div>`).join("")}</div>`;
   }
+  // ---------------------------------------------------------------- Player tracker
+  // Every move a player has been part of in this league: trades, waiver claims, free-agent adds,
+  // drops and draft picks, all seasons (player_moves.json, dynasty/tracker.py).
+  const TRACK_LABEL = { trade: "Traded", waiver: "Waiver claim", free_agent: "Free agent add", commissioner: "Commissioner move", draft: "Drafted" };
+  const trackMoves = (pid) => (D.player_moves?.moves || {})[pid] || [];
+  const trackName = (pid) => byId[pid]?.name || (D.player_moves?.players || {})[pid]?.[0] || `Player ${pid}`;
+  const trackPos = (pid) => byId[pid]?.pos || (D.player_moves?.players || {})[pid]?.[1] || "";
+  function trackLine(m) {
+    const when = [m.ts ? new Date(m.ts).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : m.season,
+      m.week ? `week ${m.week}` : ""].filter(Boolean).join(", ");
+    let what;
+    if (m.status === "failed") what = `Claim by ${nameHTML(m.to)} didn't go through${m.amount != null ? `, bid $${m.amount}` : ""}`;
+    else if (m.type === "draft") what = `By ${nameHTML(m.to)}, pick ${esc(m.pick)} in the ${esc(m.season)} draft`;
+    else if (m.type === "trade" && m.kind === "add") what = `${m.from ? `${nameHTML(m.from)} to ` : "To "}${nameHTML(m.to)}${(m.got || []).length ? `<span class="muted">, for ${m.got.map(esc).join(", ")}</span>` : ""}`;
+    else if (m.kind === "drop") what = `Dropped by ${nameHTML(m.to)}`;
+    else what = `Added by ${nameHTML(m.to)}${m.amount != null ? `, $${m.amount} bid` : m.type === "waiver" ? ", $0 bid" : ""}`;
+    const cls = m.status === "failed" ? "muted" : m.kind === "drop" ? "drop" : "add";
+    const mark = m.status === "failed" ? "×" : m.kind === "drop" ? "−" : "+";
+    return `<div class="entry track-move">
+        <div class="entry-head"><b>${m.status === "failed" ? "Failed claim" : TRACK_LABEL[m.type] || esc(m.type)}</b><span>${esc(when)}</span></div>
+        <div class="move"><span class="k ${cls}">${mark}</span>${what}</div>
+      </div>`;
+  }
+  function trackSummary(list) {
+    const n = (f) => list.filter(f).length;
+    const bids = list.filter((m) => m.status !== "failed" && m.type === "waiver" && m.amount != null).map((m) => m.amount);
+    return [
+      { v: n((m) => m.type === "trade" && m.kind === "add"), l: "Trades" },
+      { v: n((m) => m.status !== "failed" && m.kind === "add" && m.type !== "trade"), l: "Adds" },
+      { v: n((m) => m.kind === "drop"), l: "Drops" },
+      { v: bids.length ? `$${Math.max(...bids)}` : "–", l: "Top winning bid" },
+    ];
+  }
+  function trackResults() {
+    const all = D.player_moves?.moves || {};
+    const q = state.trackQuery.trim().toLowerCase();
+    let ids = Object.keys(all);
+    if (q) ids = ids.filter((pid) => trackName(pid).toLowerCase().includes(q));
+    ids.sort((a, b) => all[b].length - all[a].length || (all[b][0]?.ts || 0) - (all[a][0]?.ts || 0));
+    if (!ids.length) return `<p class="note">No moves on record for a player named "${esc(state.trackQuery)}".</p>`;
+    return `<ul class="track-list">${ids.slice(0, q ? 40 : 15).map((pid) => `
+        <li><button class="linkish" data-track="${esc(pid)}"><span class="pos ${esc(trackPos(pid))}">${esc(trackPos(pid) || "?")}</span>${esc(trackName(pid))}</button>
+          <span class="muted">${plural(all[pid].length, "move")}</span></li>`).join("")}</ul>`;
+  }
+  function renderTracker() {
+    if (!D.player_moves) return `<div class="empty"><b>No move history yet</b>The player tracker fills in after the next refresh.</div>`;
+    const pid = state.track;
+    const list = pid ? trackMoves(pid) : [];
+    return `
+      <div class="controls">
+        <input type="search" id="trk-search" placeholder="Find a player" value="${esc(state.trackQuery)}" aria-label="Find a player" autocomplete="off">
+      </div>
+      ${pid ? `
+        <div class="track-head">
+          <h2>${esc(trackName(pid))} <span class="muted">${esc(trackPos(pid))}${byId[pid] ? `, ${byId[pid].owner != null ? `on ${teamHTML(byId[pid].owner)}` : "free agent"}` : ""}</span></h2>
+          ${byId[pid] ? `<button class="btn" data-player="${esc(pid)}">Player card</button>` : ""}
+        </div>
+        ${board(trackSummary(list))}
+        ${list.length ? `<div class="group">${list.map(trackLine).join("")}</div>` : `<p class="note">No moves on record: he's been on the same team since he joined the league, or never on a roster.</p>`}
+        <h2>${state.trackQuery ? "Matching players" : "Other players"}</h2>` : `<h2>${state.trackQuery ? "Matching players" : "Most moved players"}</h2>`}
+      <div id="trk-results">${trackResults()}</div>
+      ${how("How the tracker works", [
+        `Every trade, waiver claim, free-agent add, drop and draft pick a player has been part of in this league, all seasons, from Sleeper's records. Newest first.`,
+        `Trades show what the player's old team got back. Waiver claims show the winning bid.`,
+      ])}`;
+  }
   function renderHistory() {
     const cols = [
       { key: "season", label: "Season", value: (s) => Number(s.season), html: (s) => esc(s.season) },
@@ -1352,6 +1419,10 @@
       ${p.ppg != null ? `<p class="note">This season: ${f1(p.ppg)} points per game over ${p.gp} games in this league's scoring.</p>` : ""}
       <h3 style="margin-top:14px">Value trend</h3>
       ${sparkline(p.h)}
+      ${(() => { const mv = trackMoves(p.id); return mv.length ? `
+        <h3 style="margin-top:14px">Moves</h3>
+        <div class="group">${mv.slice(0, 3).map(trackLine).join("")}</div>
+        <button class="btn block" style="margin-top:8px" data-track="${esc(p.id)}">All ${plural(mv.length, "move")} in the tracker</button>` : ""; })()}
       ${p.owner != null ? `<button class="btn primary block" style="margin-top:16px" data-tradefor="${esc(p.id)}">Build a trade for ${esc(p.name)}</button>
         <button class="btn block" style="margin-top:8px" data-shop="${esc(p.id)}">Shop him for ${esc(teamOf(p.owner)?.team || "his team")}</button>` : ""}`;
     sheet.hidden = false;
@@ -1389,7 +1460,7 @@
     { key: "week", label: "Week", tabs: [["week", "Lineup"], ["matchups", "Matchups"], ["waivers", "Waivers"], ["schedule", "Schedule"]] },
     { key: "team", label: "Team", tabs: [["team", "Roster"], ["plan", "Plan"]] },
     { key: "trade", label: "Trade", tabs: [["trade", "Trade lab"], ["trades", "Past trades"], ["owners", "Managers"]] },
-    { key: "values", label: "Values", tabs: [["values", "Players"], ["picks", "Draft picks"], ["activity", "Moves"]] },
+    { key: "values", label: "Values", tabs: [["values", "Players"], ["picks", "Draft picks"], ["activity", "Moves"], ["tracker", "Tracker"]] },
   ];
   const sectionOf = (tab) => SECTIONS.find((sec) => sec.tabs.some(([k]) => k === tab)) || SECTIONS[0];
   function navs() {
@@ -1408,8 +1479,8 @@
     return `<nav class="subnav" aria-label="${esc(sec.label)}">${tabs.map(([k, l]) =>
       `<a href="#${k}" class="${k === key ? "on" : ""}" ${k === key ? 'aria-current="page"' : ""}>${l}</a>`).join("")}</nav>`;
   }
-  const TABS = { league: renderLeague, week: () => renderWeek("lineup"), matchups: () => renderWeek("matchups"), waivers: () => renderWeek("waivers"), schedule: renderSchedule, team: renderTeam, values: renderValues, picks: renderPicks, plan: renderPlan, trade: renderTrade, trades: renderPastTrades, owners: renderOwners, activity: renderActivity, history: renderHistory };
-  const TITLES = { league: "Standings", week: "Lineup", matchups: "Matchups", waivers: "Waivers", schedule: "Schedule", team: "Roster", values: "Player values", picks: "Draft picks", plan: "Plan", trade: "Trade", trades: "Past trades", owners: "Managers", activity: "Moves", history: "Champions" };
+  const TABS = { league: renderLeague, week: () => renderWeek("lineup"), matchups: () => renderWeek("matchups"), waivers: () => renderWeek("waivers"), schedule: renderSchedule, team: renderTeam, values: renderValues, picks: renderPicks, plan: renderPlan, trade: renderTrade, trades: renderPastTrades, owners: renderOwners, activity: renderActivity, tracker: renderTracker, history: renderHistory };
+  const TITLES = { league: "Standings", week: "Lineup", matchups: "Matchups", waivers: "Waivers", schedule: "Schedule", team: "Roster", values: "Player values", picks: "Draft picks", plan: "Plan", trade: "Trade", trades: "Past trades", owners: "Managers", activity: "Moves", tracker: "Player tracker", history: "Champions" };
   const FIRST_DIR = { rank: 1, team: 1, age: 1, champ: 1 };   // first tap: ascending for these, descending otherwise
   function route(keepScroll = false) {
     const y = window.scrollY;
@@ -1450,6 +1521,15 @@
       const cur = state.sort[id];
       state.sort[id] = cur && cur.key === key ? { key, dir: -cur.dir } : { key, dir: FIRST_DIR[key] ?? -1 };
       rerender();
+      return;
+    }
+    const tk = t.closest("[data-track]");
+    if (tk) {
+      state.track = tk.dataset.track;
+      state.lastFocus = null;
+      closeSheet();
+      if (location.hash === "#tracker") { rerender(); view.scrollIntoView?.({ block: "start" }); }
+      else location.hash = "#tracker";
       return;
     }
     const tf = t.closest("[data-tradefor]");
@@ -1535,6 +1615,11 @@
   });
   document.addEventListener("input", (e) => {
     if (e.target.id === "val-search") { state.valQuery = e.target.value; state.valLimit = 100; refreshValues(); }
+    if (e.target.id === "trk-search") {
+      state.trackQuery = e.target.value;
+      const box = document.getElementById("trk-results");
+      if (box) box.innerHTML = trackResults();
+    }
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
   window.addEventListener("hashchange", () => { closeSheet(); route(); });

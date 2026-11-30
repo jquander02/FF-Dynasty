@@ -89,6 +89,10 @@ Everything is open to anyone with the link (there is no PIN).
   efficiency vs the league); rookie drafts (what their picks are worth now vs the league's picks
   in the same rounds); waivers. Buttons open the trade lab with them, their past trades and their
   plan. A sortable table compares everyone.
+- **Tracker:** every move a player has been part of in this league, all seasons: trades (with
+  what went the other way), waiver claims with the winning bid, free-agent adds, drops and draft
+  picks. Search any player; the player card shows his latest moves and links here
+  (`dynasty/tracker.py`, `player_moves.json`).
 - **Moves, History:**
   recent transactions (Values → Moves); seasons and champions (League → Champions)
 

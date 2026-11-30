@@ -279,6 +279,8 @@ def run(store: Store, site_dir: Path) -> dict[str, int]:
     _write(out, "rosters.json", {str(k): v for k, v in roster_players.items()})
     _write(out, "picks.json", picks)
     _write(out, "activity.json", activity)
+    from . import tracker
+    _write(out, "player_moves.json", tracker.build(store, name_of))   # the player tracker
     _write(out, "history.json", history)
 
     # ---- values list ----------------------------------------------------------
