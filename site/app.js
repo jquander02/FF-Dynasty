@@ -119,7 +119,7 @@
     </div>`;
   const how = (title, paras) => `
     <details class="how"><summary>${esc(title)}</summary>${paras.map((p) => `<p>${p}</p>`).join("")}</details>`;
-  const winCls = (w) => ({ "Dynasty power": "w-power", "Win now": "w-now", Rising: "w-rise", Rebuild: "w-reb" }[w] || "");
+  const winCls = (w) => ({ Contend: "w-power", Build: "w-rise", "Long build": "w-reb" }[w] || "");
   const winChip = (w) => (w ? `<span class="win ${winCls(w)}">${esc(w)}</span>` : "");
   const sortSelect = (id, current, options) => `
     <label class="sortby">Sort by
@@ -213,19 +213,19 @@
 
       ${how("How these numbers work", [
         `Tap a column heading to sort; tap it again to reverse. Playoff odds come from simulating the rest of the regular season 10,000 times on Sleeper's schedule. Value is the sum of a roster's player values.`,
-        `Windows: each team's best possible lineup is projected for the rest of this season and the next two. <i>Dynasty power</i> is strong now and later, <i>Win now</i> is strong now only, <i>Rising</i> is stronger later, <i>Rebuild</i> is weak both ways.`,
+        `Windows are each team's Plan call: <i>Contend</i> with 50%+ playoff odds (in the offseason, a top-third lineup for the coming season), <i>Build</i> when next season's best lineup ranks in the top 7 of 12, <i>Long build</i> otherwise. The chart puts each team's best lineup now against next season's, as the rosters stand.`,
         `The highlighted row and dot is the team you're viewing on the Team and Plan tabs.`,
         `${s.teams} teams, ${s.ppr === 1 ? "full PPR" : `${s.ppr} PPR`}, ${s.taxi_slots} taxi spots, trade deadline week ${s.trade_deadline}, ${s.playoff_teams}-team playoffs from week ${s.playoff_week_start}.`,
       ])}`;
   }
 
-  // Lineup strength now (x) vs the next two seasons (y), one dot per team.
+  // Lineup strength now (x) vs next season (y), one dot per team, coloured by window.
   function windowChart(list) {
     const pts = list.filter((t) => t.strength && t.strength[0] != null);
     if (pts.length < 2) return "";
     const W = 340, H = 270, L = 26, B = 28, T = 10, R = 10;
     const xs = pts.map((t) => t.strength[0]);
-    const ys = pts.map((t) => (t.strength[1] + t.strength[2]) / 2);
+    const ys = pts.map((t) => t.strength[1]);
     const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
     const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
     const px = (v) => L + 14 + ((v - x0) / (x1 - x0 || 1)) * (W - L - R - 28);
@@ -233,7 +233,7 @@
     const med = (a) => { const b = [...a].sort((p, q) => p - q); return (b[(b.length - 1) >> 1] + b[b.length >> 1]) / 2; };
     const mx = px(med(xs)), my = py(med(ys));
     const short = (n) => (n.length > 13 ? `${n.slice(0, 12)}…` : n);
-    const pts2 = pts.map((t, i) => ({ me: t.roster_id === state.team, x: px(xs[i]), y: py(ys[i]), full: teamText(t.roster_id), text: short(t.team) }));
+    const pts2 = pts.map((t, i) => ({ me: t.roster_id === state.team, x: px(xs[i]), y: py(ys[i]), full: teamText(t.roster_id), text: short(t.team), cls: winCls(t.window) }));
     const boxes = pts2.map((p) => ({ x0: p.x - 6, x1: p.x + 6, y0: p.y - 6, y1: p.y + 6 }));
     const hit = (b) => boxes.some((o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
     const order = pts2.map((p, i) => i).sort((a, b) => pts2[b].me - pts2[a].me);
@@ -253,16 +253,13 @@
     return `
       <h2>Contention windows</h2>
       <div class="group pad chart">
-        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Lineup strength now against the next two seasons, by team">
+        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Lineup strength now against next season, by team">
           <line x1="${mx}" y1="${T}" x2="${mx}" y2="${H - B}" class="grid"/>
           <line x1="${L}" y1="${my}" x2="${W - R}" y2="${my}" class="grid"/>
-          <text x="${W - R}" y="${T + 11}" text-anchor="end" class="ql">Dynasty power</text>
-          <text x="${L + 2}" y="${T + 11}" class="ql">Rising</text>
-          <text x="${W - R}" y="${H - B - 5}" text-anchor="end" class="ql">Win now</text>
-          <text x="${L + 2}" y="${H - B - 5}" class="ql">Rebuild</text>
+          <text x="${W - R}" y="${T + 11}" text-anchor="end" class="ql"><tspan class="w-power">● Contend</tspan>  <tspan class="w-rise">● Build</tspan>  <tspan class="w-reb">● Long build</tspan></text>
           <text x="${(L + W - R) / 2}" y="${H - 7}" text-anchor="middle" class="ax">Lineup strength now</text>
-          <text x="9" y="${(T + H - B) / 2}" text-anchor="middle" class="ax" transform="rotate(-90 9 ${(T + H - B) / 2})">Next two seasons</text>
-          ${labels.map((l) => `<g class="${l.me ? "me" : ""}"><circle class="dotc" cx="${l.x}" cy="${l.y}" r="${l.me ? 7 : 4.5}"><title>${esc(l.full)}</title></circle>
+          <text x="9" y="${(T + H - B) / 2}" text-anchor="middle" class="ax" transform="rotate(-90 9 ${(T + H - B) / 2})">Next season</text>
+          ${labels.map((l) => `<g class="${l.me ? "me" : ""} ${l.cls}"><circle class="dotc" cx="${l.x}" cy="${l.y}" r="${l.me ? 7 : 4.5}"><title>${esc(l.full)}</title></circle>
             ${l.lx != null ? `<text x="${l.lx}" y="${l.ly}" text-anchor="${l.anchor}" class="lbl">${esc(l.text)}</text>` : ""}</g>`).join("")}
         </svg>
         ${unlabeled.length ? `<p class="note">Unlabeled dots: ${unlabeled.map(esc).join(", ")}.</p>` : ""}
@@ -993,7 +990,7 @@
     const big = Math.max(ev.giveAdj, ev.getAdj, 1);
     const verdict = ev.verdict === "fair" ? "Even by value" : ev.verdict === "win" ? `${esc(A.team)} wins by ${fmt(ev.diff)}` : `${esc(B.team)} wins by ${fmt(-ev.diff)}`;
     const closed = D.meta?.trades_count_now === false;
-    const buying = (t) => !closed && (["Dynasty power", "Win now"].includes(t.window) || (t.p_playoffs || 0) >= 0.4);
+    const buying = (t) => !closed && (t.window === "Contend" || (t.p_playoffs || 0) >= 0.4);
     const fit = (t, d) => buying(t)
       ? d[0] > 0.3 ? `${esc(t.team)} is chasing a title (${pct(t.p_playoffs)} playoff odds) and gets ${d[0]} points a week better now.`
                    : `${esc(t.team)} is chasing a title (${pct(t.p_playoffs)} playoff odds) but gets no better now.`

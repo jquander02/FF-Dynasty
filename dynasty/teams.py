@@ -5,10 +5,11 @@ projected points per game for three horizons:
   now   — rest of this season (injured / IR players left out)
   next  — next season
   later — two seasons out
-Teams are ranked on each, and labelled:
-  Dynasty power  strong now and later      Win now   strong now, fading later
-  Rising         weaker now, strong later  Rebuild   weak now and later
-  Middle         everything else
+Teams are ranked on each and given a provisional label with the Plan's names: Contend (top-third
+lineup now), Build (next season's lineup in the top 7 of 12), Long build (the rest). Once the
+season simulation has run, planner.label_windows replaces it with the Plan's call. (Until Dec 2,
+2026 the labels were Dynasty power / Win now / Rising / Rebuild / Middle; in other dynasty leagues
+they added nothing beyond next season's lineup rank and this season's finish.)
 Also: roster value split by age band, and pick capital (filled in by picks.py).
 
 Writes team_window.
@@ -130,19 +131,11 @@ def build(store: Store) -> list[dict]:
     for key, rk in (("strength_now", "rank_now"), ("strength_next", "rank_next"), ("strength_later", "rank_later")):
         for i, t in enumerate(sorted(out, key=lambda x: -x[key]), 1):
             t[rk] = i
-    top, bottom = max(1, round(n / 3)), n - max(1, round(n / 3)) + 1
+    top = max(1, round(n / 3))
+    build_cut = max(top + 1, round(n * 7 / 12))
     for t in out:
-        future = min(t["rank_next"], t["rank_later"])
-        if t["rank_now"] <= top and future <= top:
-            t["window"] = "Dynasty power"
-        elif t["rank_now"] <= top:
-            t["window"] = "Win now"
-        elif t["rank_now"] >= bottom and future >= bottom:
-            t["window"] = "Rebuild"
-        elif future <= top:
-            t["window"] = "Rising"
-        else:
-            t["window"] = "Middle"
+        t["window"] = ("Contend" if t["rank_now"] <= top else
+                       "Build" if t["rank_next"] <= build_cut else "Long build")
     store.write_frame("team_window", out)
     store.commit()
     return out

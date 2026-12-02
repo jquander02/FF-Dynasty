@@ -314,6 +314,7 @@ table.mini tr:last-child td { border-bottom: 0; }
 .chart svg { width: 100%; height: auto; display: block; }
 .chart .grid { stroke: var(--line); stroke-dasharray: 3 4; }
 .chart .dotc { fill: var(--muted); }
+.chart .w-power .dotc { fill: var(--good); } .chart .w-rise .dotc { fill: var(--pos-te); } .chart .w-reb .dotc { fill: var(--bad); }
 .chart .me .dotc { fill: var(--marker); stroke: var(--ink); stroke-width: 1.5; }
 .chart .lbl { font: 600 10px var(--body); fill: var(--ink); }
 .chart .me .lbl { font-weight: 800; }

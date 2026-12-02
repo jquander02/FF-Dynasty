@@ -23,7 +23,7 @@ from .teams import OUT_STATUSES, best_lineup
 
 P = 1.3
 FAIR = 0.10
-CONTEND = ("Dynasty power", "Win now")
+CONTEND = ("Contend",)
 
 
 def package_value(values: list[float], p: float | None = None) -> float:

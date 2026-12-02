@@ -110,8 +110,17 @@ class Phase3PipelineTest(ValuePipelineTest):
         mine = t[MY_ROSTER]
         self.assertGreater(mine["strength_now"], 0)
         self.assertEqual(mine["rank_now"], 1)  # only roster with projected players in the fixture
-        self.assertIn(mine["window"], ("Dynasty power", "Win now"))
+        self.assertEqual(mine["window"], "Contend")
         self.assertGreaterEqual(mine["total_assets"], mine["player_value"])
+
+    def test_windows_follow_the_plan(self):
+        """Window labels are the Plan's call once the season simulation has run."""
+        counts = planner.label_windows(self.store)
+        self.assertEqual(sum(counts.values()), 12)
+        t = {r["roster_id"]: r["window"] for r in self.q("SELECT roster_id, window FROM team_window")}
+        plans = planner.build_all(self.store)
+        for rid, p in plans.items():
+            self.assertEqual(t[rid], planner.WINDOW[p["strategy"]["key"]])
 
     def test_pick_values(self):
         rows = self.q("SELECT * FROM pick_value")

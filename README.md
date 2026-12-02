@@ -153,7 +153,10 @@ Tables: `player_week`, `player_season`, `player_projection`,
   rest of this season (a player out now counts at 55%, the share such players delivered over
   the following weeks in 2020-24, times what he'd add to the healthy lineup), next
   season, and two seasons out.
-  Labels: *Dynasty power* (top third now and later), *Win now*, *Rising*, *Rebuild*, *Middle*.
+  Labels (since Dec 2, 2026): the Plan's call, *Contend*, *Build* or *Long build*, set after the
+  season simulation (`planner.label_windows`). The old five labels (Dynasty power, Win now,
+  Rising, Rebuild, Middle) added nothing in other dynasty leagues beyond next season's lineup
+  rank and this season's finish.
 - **Draft odds:** the rest of the regular season is simulated 10,000 times on Sleeper's real
   schedule. Weekly scores are drawn around a mix of points scored so far and projected lineup
   strength, with spread measured from this league's own matchups. The rookie draft is assumed

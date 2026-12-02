@@ -327,6 +327,19 @@ class League:
         return {"key": key, "p": p or 0.0, "pt": pt or 0.0, "close": close, "rank_next": rn}
 
 
+WINDOW = {"contend": "Contend", "build": "Build", "long": "Long build"}
+
+
+def label_windows(store: Store) -> dict:
+    """Team window labels = the Plan's call (run after the season simulation)."""
+    lg = League(store)
+    for rid in lg.rids:
+        store.conn.execute("UPDATE team_window SET window=? WHERE roster_id=?", (WINDOW[lg.strategy[rid]["key"]], rid))
+    store.commit()
+    return {WINDOW[lg.strategy[r]["key"]]: sum(1 for x in lg.rids if lg.strategy[x]["key"] == lg.strategy[r]["key"])
+            for r in lg.rids}
+
+
 def build_all(store: Store, extend=None) -> dict:
     """A plan for every team, keyed by roster id. `extend(league, roster_id, plan)` may add to each."""
     lg = League(store)

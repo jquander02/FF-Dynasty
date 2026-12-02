@@ -149,6 +149,11 @@ def main(argv: list[str] | None = None) -> int:
                     store.commit()
                 pk = picks.build(store, cfg.value_weights)
                 print("Picks: " + ", ".join(f"{k} {v}" for k, v in pk.items()))
+                try:   # window labels = the Plan's call, which needs the season simulation
+                    from . import planner
+                    print("Windows: " + ", ".join(f"{k} {v}" for k, v in planner.label_windows(store).items()))
+                except Exception as exc:  # noqa: BLE001 - never block the refresh
+                    logging.getLogger("dynasty").warning("window labels failed: %s", exc, exc_info=True)
                 try:
                     sch = schedule.build(store)
                     print("Schedule: " + ", ".join(f"{k} {v}" for k, v in sch.items()))
