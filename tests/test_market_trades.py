@@ -48,11 +48,11 @@ class CrawlTest(unittest.TestCase):
     def test_crawl(self):
         c = FakeClient()
         state = {"season": "2026", "week": 12}
-        market_trades.run(self.s, ["u1"], ["2025", "2026"], state, client=c)    # discover
+        market_trades.run(self.s, ["u1"], ["2025", "2026"], state, client=c, discover=True)    # discover
         lg = {r["league_id"]: r for r in self.s.query("SELECT * FROM crawl_league")}
         self.assertEqual(lg["D1"]["eligible"], 1)
         self.assertEqual(lg["S1"]["eligible"], 0)          # superflex: not crawled
-        out = market_trades.run(self.s, ["u1"], ["2025", "2026"], state, client=c)   # trades
+        out = market_trades.run(self.s, ["u1"], ["2025", "2026"], state, client=c, discover=True)   # trades
         self.assertEqual(out["trades"], 1)
         t = self.s.query("SELECT * FROM market_trade")[0]
         sides = {sd["roster_id"]: sd["got"] for sd in json.loads(t["sides"])}
@@ -64,6 +64,20 @@ class CrawlTest(unittest.TestCase):
         n = c.calls
         market_trades.run(self.s, ["u1"], ["2025", "2026"], state, client=c, budget=5)
         self.assertLessEqual(c.calls - n, 5)
+
+    def test_capped_by_default(self):
+        """Since Dec 2, 2026 the crawl is capped: it keeps reading the leagues it already knows and
+        finds no new users or leagues. It also runs slower than the app's own calls."""
+        self.assertFalse(market_trades.DISCOVER)
+        self.assertGreaterEqual(market_trades.CRAWL_INTERVAL, 0.2)      # at most 300 calls a minute
+        c = FakeClient()
+        state = {"season": "2026", "week": 12}
+        market_trades.run(self.s, ["u1"], ["2025", "2026"], state, client=c, discover=True)   # known leagues
+        c.user_leagues = c.league_users = lambda *a, **k: self.fail("discovery while capped")
+        before = self.s.query("SELECT COUNT(*) n FROM crawl_league")[0]["n"]
+        out = market_trades.run(self.s, ["u1"], ["2025", "2026"], state, client=c)
+        self.assertEqual(out["trades"], 1)                                  # known leagues still read
+        self.assertEqual(self.s.query("SELECT COUNT(*) n FROM crawl_league")[0]["n"], before)
 
 
 if __name__ == "__main__":

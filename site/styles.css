@@ -580,3 +580,6 @@ td small.rk { display: block; font-size: 11px; color: var(--muted); }
 .back-link svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .back-link:hover { background: var(--line); }
 .seg-n { opacity: 0.65; font-variant-numeric: tabular-nums; margin-left: 2px; }
+
+.credit { max-width: 1040px; margin: 0 auto; padding: 0 16px 16px; font-size: 12px; color: var(--muted); }
+.credit a { color: inherit; text-decoration: underline; }

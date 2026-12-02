@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS market_trade (
 
 MAX_USERS = 4000         # stop discovering once this many users are known
 MAX_DEPTH = 3            # hops from this league's managers
+# Capped Dec 2, 2026 (owner's call): keep reading the leagues already known, find no new ones.
+# Sleeper's terms of use bar automated collection beyond its API's purpose; this keeps the crawl
+# to a fixed, already-collected set. Its client also runs slower than the app's own calls.
+DISCOVER = False
+CRAWL_INTERVAL = 0.25    # seconds between calls: at most 240 a minute (Sleeper's limit is 1,000)
 MAX_WEEK = 18
 
 
@@ -73,14 +78,15 @@ def trade_row(t: dict, league_id: str, season: str) -> dict | None:
 
 
 def run(store: Store, seeds: list[str], seasons: list[str], state: dict, budget: int = 3000,
-        client: SleeperClient | None = None) -> dict:
+        client: SleeperClient | None = None, discover: bool | None = None) -> dict:
     """One run of the crawl: finish known eligible leagues' transactions first, then discover."""
     store.conn.executescript(SCHEMA)
-    client = client or SleeperClient(cache_dir=None)
+    client = client or SleeperClient(cache_dir=None, min_interval=CRAWL_INTERVAL)
+    discover = DISCOVER if discover is None else discover
     start = client.calls
     spent = lambda: client.calls - start  # noqa: E731
     cur_season, cur_week = str(state.get("season")), int(state.get("week") or 0)
-    if not store.query("SELECT 1 FROM crawl_user LIMIT 1"):
+    if discover and not store.query("SELECT 1 FROM crawl_user LIMIT 1"):
         store.upsert("crawl_user", [{"user_id": u, "depth": 0, "expanded": 0} for u in seeds])
     trades = 0
     read = set()      # leagues whose transactions this run has read already
@@ -111,6 +117,8 @@ def run(store: Store, seeds: list[str], seasons: list[str], state: dict, budget:
                 if finished or w < cur_week - 1:
                     store.conn.execute("UPDATE crawl_league SET next_week=? WHERE league_id=?", (w, lg["league_id"]))
             store.commit()
+        if not discover:
+            break
         # 2) discovery: members of known leagues, then those users' leagues
         known = store.query("SELECT COUNT(*) c FROM crawl_user")[0]["c"]
         for lg in store.query("SELECT league_id, depth FROM crawl_league WHERE users_done=0 AND league_type=2 "

@@ -37,7 +37,7 @@ class SleeperClient:
         self,
         cache_dir: Path | None = None,
         session: requests.Session | None = None,
-        min_interval: float = 0.08,
+        min_interval: float = 0.12,      # at most 500 calls a minute (Sleeper allows 1,000)
         retries: int = 4,
         timeout: float = 30,
     ):
