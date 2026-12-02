@@ -56,6 +56,14 @@ class PiecesTest(unittest.TestCase):
         self.assertGreater(picks.tier_value(tbl, "2027", 1, 9, 12), 1000)
         self.assertIsNone(picks.tier_value(tbl, "2028", 1, 5, 12))
         self.assertEqual(picks.tier_value({("2028", 2, None): 900}, "2028", 2, 5, 12), 900)
+        # a year priced only by round borrows the nearest year's early/mid/late shape, keeping its average
+        tbl2 = {("2027", 1, "Early"): 3000, ("2027", 1, "Mid"): 2000, ("2027", 1, "Late"): 1000, ("2028", 1, None): 1800}
+        vals = [picks.borrowed_tier_value(tbl2, "2028", 1, k, 12) for k in range(1, 13)]
+        self.assertAlmostEqual(sum(vals) / 12, 1800, places=6)
+        self.assertGreater(vals[0], vals[5])
+        self.assertGreater(vals[5], vals[11])
+        self.assertEqual(picks.borrowed_tier_value({("2029", 1, None): 700}, "2029", 1, 3, 12), 700)   # no shape to borrow
+        self.assertEqual(picks.FUTURE_NOISE, 2.5)
 
     def test_name_parsing(self):
         m = picks.FC_PICK.match("2027 1st (Early)")

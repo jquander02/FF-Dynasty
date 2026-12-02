@@ -406,6 +406,31 @@ def market_picks(store: Store) -> dict:
     return out
 
 
+# Future drafts (two or more seasons out): slot odds come from each team's projected strength plus
+# random noise. FUTURE_NOISE sizes that noise against the spread of strengths. Fitted Dec 2, 2026 on
+# 2,192 league-seasons of crawled 10-14 team dynasty leagues: roster strength at market value when a
+# season ends ranks the next season's finish at 0.39 (0.40 two seasons out; the season's own finish
+# 0.34 and 0.23), and noise of 2.5x the spread made the stated bottom-3 odds match what happened at
+# both horizons (64% stated, 63% actual). The old 1.0x/1.5x overstated them (87% stated, 57%).
+FUTURE_NOISE = 2.5
+
+
+def borrowed_tier_value(table: dict, season: str, rnd: int, slot: int, n: int) -> float | None:
+    """A slot's value in a year the market prices only by round: that year's round price, shaped
+    like the nearest year that has Early/Mid/Late prices. The shape averages 1 over the slots, so
+    the round's picks still average the market's price."""
+    generic = table.get((season, rnd, None))
+    tiered = sorted({s for (s, r, t) in table if r == rnd and t is not None}, key=lambda s: abs(int(s) - int(season)))
+    if generic is None or not tiered:
+        return generic
+    ref = tiered[0]
+    vals = [tier_value(table, ref, rnd, k, n) for k in range(1, n + 1)]
+    mean = sum(v for v in vals if v) / n if all(vals) else None
+    if not mean:
+        return generic
+    return generic * vals[slot - 1] / mean
+
+
 def tier_value(table: dict, season: str, rnd: int, slot: int, n: int) -> float | None:
     """Interpolate Early/Mid/Late values (centred at n/6, n/2, 5n/6) for a slot."""
     vals = [table.get((season, rnd, t)) for t in TIERS]
@@ -522,7 +547,7 @@ def build(store: Store, weights: dict | None = None) -> dict:
             key = "strength_next" if int(yr) == season + 2 else "strength_later"
             strength = {rid: (t.get(key) or 0.0) for rid, t in tw.items()}
             spread = statistics.pstdev(strength.values()) if len(strength) > 1 else 1.0
-            noise = max(1.0, spread * (1.0 if key == "strength_next" else 1.5))
+            noise = max(1.0, spread * FUTURE_NOISE)
             ss = strength_slots(strength, noise)
             tot = sum(next(iter(ss.values()))) or 1
             odds[yr] = {rid: [c / tot for c in s] for rid, s in ss.items()}
@@ -545,7 +570,8 @@ def build(store: Store, weights: dict | None = None) -> dict:
             mv = curve_value(curve, (rnd - 1) * n + slot) * (0.9 ** years_out)
             parts.append((w["model"], mv))
             detail["model"] = mv
-        fc = tier_value(mk["fantasycalc"], yr, rnd, slot, n)
+        tiers_listed = any((yr, rnd, t) in mk["fantasycalc"] for t in TIERS)
+        fc = (tier_value if tiers_listed else borrowed_tier_value)(mk["fantasycalc"], yr, rnd, slot, n)
         if fc is not None:
             parts.append((w["fantasycalc"], fc))
             detail["fc"] = fc

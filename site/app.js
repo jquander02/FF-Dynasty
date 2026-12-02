@@ -587,8 +587,9 @@
       }).join("")}
       </div>
       ${how("How pick slots and values work", [
-        `The slot is the projected pick. Next year's order comes from simulating the rest of this season and the playoffs: non-playoff teams pick by worst record, then playoff teams by finish, champion last. That rule matches 10 of 12 slots in this league's 2026 draft. Later drafts use projected team strength.`,
-        `Value is the market's pick value at each spot (FantasyCalc, else DynastyProcess), averaged over every slot the pick could land in.`,
+        `The slot is the projected pick. Next year's order comes from simulating the rest of this season and the playoffs: non-playoff teams pick by worst record, then playoff teams by finish, champion last. That rule matches 10 of 12 slots in this league's 2026 draft.`,
+        `Later drafts use each team's projected lineup strength as the roster stands, plus a lot of randomness: rosters change through drafts, trades and waivers. In 2,192 seasons of other dynasty leagues like this one, roster strength when a season ended ranked the next season's finish at 0.39 on a scale where 1 is perfect and 0 is chance (0.40 two seasons out), and the randomness here is sized so the odds matched what happened: teams given about 60% to finish bottom three did so about 60% of the time.`,
+        `Value is the market's pick value at each spot (FantasyCalc, else DynastyProcess), averaged over every slot the pick could land in. For years the market prices only by round, each slot takes the shape of next year's early, middle and late prices around that round's price, so the round's picks still average the market's price.`,
       ])}`;
   }
 
