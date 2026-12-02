@@ -42,12 +42,13 @@ Everything is open to anyone with the link (there is no PIN).
 - **Values:** every player ranked by dynasty value; search, filter by position and team, sort
   by value, age, projection, points per game or 7-day change
 - **Picks:** every 2027–2029 pick with its projected slot, top-3 odds and value; filter by team
-- **Plan:** the best way forward for any team. A strategy (Stay on top, Push for the title,
-  Compete now and peak later, Make a run then retool, Build for next season, Decide at the
-  deadline, Reload, Rebuild) with the reasons behind it, then a three-season plan for 2026, 2027
-  and 2028: the goal for each season, where the lineup ranks as it stands, weak spots and
-  strengths against the league's median starter, players aging out and stepping up, that
-  year's draft picks, and what to focus on. Plus the core players to build around
+- **Plan:** where any team stands, from tested numbers. A call (Contend, Build for next
+  season, Long build, marked when it's close) with the reasons behind it; the outlook (next
+  season's lineup rank and how often teams at that rank in other public dynasty leagues finished
+  in the top half or top third then and a season later); season cards for this season and next
+  (lineup rank as it stands, weak spots and strengths against the league's median starter,
+  draft picks) and picks for the season after; age risk for starter-level players; the core
+  players to build around
 - **Trade:** pick Team A and Team B, tick players and picks on both sides, and see both sides'
   value and how each team's best lineup changes now, next year and in two years. A bar at the bottom keeps the running
   totals in view.
@@ -165,13 +166,21 @@ Tables: `player_week`, `player_season`, `player_projection`,
 - **Pick value:** the market's value of each slot (FantasyCalc, else DynastyProcess on
   FantasyCalc's scale, else what this league's past rookie picks are worth now at that overall
   pick, discounted 10% per year out), averaged over the slot odds. Same weights as player values.
-- **Plan (built for every team):** the strategy comes from playoff and title odds this season
-  and the team's lineup rank now, next season and in two seasons. Each strategy has a target
-  season. Buy targets would start for the team in that season and aren't needed by their own
-  team then (veterans on rebuilding teams, bench players on contenders; building teams' young
-  cores are off-limits). Sells are players who won't help in the target season (age cliff: QB
-  32, RB 26, WR 28, TE 29; falling projection; or not good enough), shown with the teams
-  they'd start for. Season cards compare each starting spot with the league median.
+- **Plan (built for every team, rebuilt Dec 2, 2026 after an audit):** the call is Contend
+  when this season's playoff odds are 50%+ (offseason: a top-third lineup for the coming
+  season), else Build when next season's lineup ranks top 7 of 12, else Long build; "close"
+  within 2 ppg of a rank line or 15 points of 50% odds. The outlook odds
+  (`dynasty/data/outlook_odds.json`) come from about 8,200 team-seasons of public Sleeper
+  dynasty leagues; next season's lineup rank beat the standings on held-out seasons (Brier
+  0.220 vs 0.236). Dropped after the audit: a rank two seasons out and a "target season" (the
+  projected change between the two seasons was right about half the time), fixed age cliffs
+  (they flagged players two years early), and lines that compared Sleeper's weekly projection
+  with next season's market projection. Age risk (`dynasty/data/age_risk.json`,
+  `tools/fit_age_risk.py`): how often starter-level players (top 12 QB, 24 RB, 36 WR, 12 TE)
+  were still starter-level two seasons later, NFL 2014-25; age is used only where it beat a
+  flat rate on held-out seasons (RB, WR). Weak spots: a spot flagged weak for next season was
+  below the median 69-85% of the time in those leagues. From the end of the fantasy season
+  until the league renews, "this season" is the coming one.
 
 Tables: `schedule`, `team_window`, `season_sim`, `pick_value`. Quick refreshes on game days
 redo windows, odds and pick values with the latest scores.
@@ -189,7 +198,7 @@ redo windows, odds and pick values with the latest scores.
   roster limit loses the value of the lowest-valued players it would cut. "Worth to each team"
   splits each player's value into this season and later (the `now` share in the exports):
   this season counts by the team's playoff odds (0.4 out of it to 1.6 a lock), later seasons
-  1.1 for rebuilding or reloading teams and 0.9 for teams going for it; picks are all later.
+  1.1 for building teams (Build, Long build) and 0.9 for contenders; picks are all later.
 - **Trade deadline:** trades go through until the end of the deadline week. After it (and in
   the playoffs), a trade waits for the offseason, so the lab judges deals on next
   season and later, the lab hides this season's odds, and this season's value counts for
@@ -353,7 +362,8 @@ dynasty/
   weekly.py          This week: projections, lineup checks, matchup odds, free agents
   projections.py     Points per game: Sleeper this season, market-implied production later
   nflcal.py          NFL calendar (kickoff, draft day, week of a date)
-  data/              Fitted market-implied production curves; DynastyProcess values on old trade days
+  data/              Fitted market-implied production curves, Plan outlook odds and age risk;
+                     DynastyProcess values on old trade days
   export.py          JSON files the app reads (site/data/)
   __main__.py        Command line: refresh | export | status
 site/                The installable web app (HTML/CSS/JS, offline-capable)

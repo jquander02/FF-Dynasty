@@ -606,14 +606,14 @@
   }
   function planRow(c, lines = []) {
     const p = { ...c, inj: byId[c.id]?.inj, slot: byId[c.id]?.slot };
-    const ppg = c.ppg_now != null ? `${f1(c.ppg_now)} → ${f1(c.ppg_2y)} ppg in 2 yrs` : "";
+    const ppg = c.ppg_next != null ? `${f1(c.ppg_next)} ppg next season` : "";
     return playerRow(p, [esc(c.nfl || "FA"), c.age != null ? `age ${c.age}` : "", ppg], { sub: "value" }, lines);
   }
-  const GOAL_CLS = { "Win the title": "g-title", Contend: "g-win", "Aim to contend": "g-win", "Make the playoffs": "g-push",
-    "Push or sell": "g-push", Build: "g-build", Develop: "g-build", "Sell and reload": "g-sell", "Sell and collect": "g-sell", Retool: "g-sell" };
-  const SELLING = new Set(["reload", "rebuild"]);
-  function yearCard(y, i) {
-    const label = i === 0 ? `${y.season} <span class="muted">rest of season</span>` : `${y.season}`;
+  const GOAL_CLS = { "Win the title": "g-title", Contend: "g-win", "Push for the playoffs": "g-push", Reassess: "g-build",
+    Develop: "g-build", "Sell and reload": "g-sell", "Sell and collect": "g-sell", Retool: "g-sell" };
+  const SELLING = new Set(["build", "long"]);
+  function yearCard(y) {
+    const label = y.now ? `${y.season} <span class="muted">rest of season</span>` : `${y.season}`;
     const gap = (x) => `<span class="${signCls(x.gap)}">${x.gap > 0 ? "+" : ""}${f1(x.gap)}</span>`;
     const spot = (x) => `${esc(x.slot)} ${x.name ? `<span class="muted">${esc(x.name)}</span> ` : ""}${gap(x)}`;
     return `
@@ -624,21 +624,53 @@
         <dl class="yfacts">
           ${y.holes.length ? `<dt>Weak spots</dt><dd>${y.holes.map(spot).join("; ")}</dd>` : ""}
           ${y.strong.length ? `<dt>Strengths</dt><dd>${y.strong.map(spot).join("; ")}</dd>` : ""}
-          ${y.draft.length ? `<dt>${y.season} draft</dt><dd>${y.draft.map((d) => `${d.exp_slot ? slotLabel(d.round, d.exp_slot) : `Rd ${d.round}`}${d.own ? "" : ` <span class="muted">from ${esc(d.from)}</span>`}`).join(", ")}</dd>` : ""}
+          ${draftLine(y)}
         </dl>
       </section>`;
+  }
+  const draftLine = (y) => (y.draft.length ? `<dt>${y.season} draft</dt><dd>${y.draft.map((d) => `${d.exp_slot ? slotLabel(d.round, d.exp_slot) : `Rd ${d.round}`}${d.own ? "" : ` <span class="muted">from ${esc(d.from)}</span>`}`).join(", ")}</dd>` : "");
+  function laterCard(L) {
+    if (!L) return "";
+    return `
+      <section class="ycard">
+        <header><h3>${L.season}</h3><span class="goal g-build">Picks and ages</span></header>
+        <p class="yrank muted">No lineup rank this far out: in other leagues it added little over next season's.</p>
+        <dl class="yfacts">
+          ${draftLine(L) || `<dt>${L.season} draft</dt><dd>No picks</dd>`}
+          ${L.high_risk.length ? `<dt>Age risk</dt><dd>${L.high_risk.map((x) => `${esc(x.name)} <span class="muted">${pct(x.still_two)}</span>`).join("; ")}</dd>` : ""}
+        </dl>
+      </section>`;
+  }
+  function outlookBlock(P) {
+    const O = P.outlook;
+    if (!O || O.half_next == null) return "";
+    return `<h2>Outlook</h2>
+      ${board([
+        { v: ordinal(P.ranks[P.in_season ? "rank_next" : "rank_now"]), l: `Lineup rank for ${O.next_season}`, mark: true },
+        { v: pct(O.half_next), l: `Top half in ${O.next_season}` },
+        { v: pct(O.half_two), l: `Top half in ${O.next_season + 1}` },
+        { v: pct(O.third_next), l: `Top third in ${O.next_season}` },
+      ])}
+      <p class="note">How often teams whose lineup ranked ${ordinal(O.rank12)} of 12 for the next season finished there, in ${fmt(O.n)} team-seasons of other public Sleeper dynasty leagues (${fmt(O.n_two)} for the season after). Draft picks and later trades aren't in the rank.</p>`;
+  }
+  function riskBlock(P) {
+    const list = P.risk || [];
+    if (!list.length) return "";
+    return `<h2>Age risk<span class="count">${list.length}</span></h2>
+      <div class="group">${list.map((c) => planRow(c, [`${c.high ? "<b>" : ""}${pct(c.still_two)} of ${esc(c.pos)} starters ${c.age_matters ? `aged ${Math.floor(c.kickoff_age)} at the ${P.season} kickoff` : "(any age)"} were still starters two seasons later${c.high ? "</b>" : ""}`])).join("")}</div>
+      <p class="note">Starter-level players (top 12 QB, 24 RB, 36 WR, 12 TE by market value). NFL seasons 2014–25: age changed the odds for RBs and WRs; for QBs and TEs it didn't beat a flat rate on held-out seasons, so their position's rate is shown.</p>`;
   }
   function renderPlan() {
     const rid = focusTeam();
     const P = (D.plan || {})[rid];
     const t = teamOf(rid);
-    if (!P || !P.roster_id || !P.strategy) return `${teamPicker()}<div class="empty"><b>No plan yet</b>Plans fill in after the next full refresh.</div>`;
+    if (!P || !P.roster_id || !P.strategy || !P.outlook) return `${teamPicker()}<div class="empty"><b>No plan yet</b>Plans fill in after the next full refresh.</div>`;
     const S = P.strategy;
-    const selling = SELLING.has(S.key);
+    const out = P.in_season && (P.p_playoffs ?? 0) < 0.5;
     const firstSeason = Math.min(...(D.picks || []).map((p) => Number(p.season)));
     const ownFirst = (D.picks || []).find((p) => p.owner === rid && p.round === 1 && Number(p.season) === firstSeason && p.odds?.length);
     const deadline = P.weeks_to_deadline ? `Deadline in ${plural(P.weeks_to_deadline, "week")}` : "Trade deadline passed";
-    const boardItems = selling
+    const boardItems = !P.in_season ? null : out
       ? [{ v: esc(P.record), l: `${P.exp_wins ?? "–"} wins projected`, mark: true },
          { v: pct(P.p_first_pick), l: "Chance at the 1.01" },
          { v: P.exp_slot ? P.exp_slot.toFixed(1) : "–", l: `Projected slot, top-3 ${pct(P.p_top3)}` },
@@ -653,17 +685,21 @@
         <p class="who">${esc(t?.team)}${userTag(t?.owner)} ${winChip(P.window)}</p>
         <h2>${esc(S.title)}</h2>
         <p class="lede">${esc(S.summary)}</p>
+        ${S.close_text ? `<p class="lede"><b>${esc(S.close_text)}</b></p>` : ""}
         <ul class="why">${S.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>
       </section>
-      ${board(boardItems)}
-      <h2>Three-season plan</h2>
-      <div class="years">${P.years.map(yearCard).join("")}</div>
-      ${selling && ownFirst ? `<div class="group pad" style="margin-top:12px"><h3>Where their ${ownFirst.season} first lands</h3>${oddsChart(ownFirst)}<p class="note">Chance of each slot. Yellow bars are top-3 picks.</p></div>` : ""}
+      ${boardItems ? board(boardItems) : ""}
+      ${outlookBlock(P)}
+      <h2>Seasons</h2>
+      <div class="years">${P.years.map(yearCard).join("")}${laterCard(P.later)}</div>
+      ${(out || !P.in_season) && ownFirst ? `<div class="group pad" style="margin-top:12px"><h3>Where their ${ownFirst.season} first lands</h3>${oddsChart(ownFirst)}<p class="note">Chance of each slot. Yellow bars are top-3 picks.</p></div>` : ""}
+      ${riskBlock(P)}
       <h2>Build around<span class="count">${(P.keep || []).length}</span></h2>
       <div class="group">${(P.keep || []).map((c) => planRow(c, [esc(c.reason)])).join("") || `<div class="empty">No core players yet.</div>`}</div>
       ${how("How the plan is built", [
-        `The strategy comes from this season's playoff and title odds (10,000 simulated seasons) and how the team's best possible lineup ranks now, next season and in two seasons as the roster stands. Contenders with a lasting lineup stay on top; contenders that fade push now or make a run and retool; teams that get stronger later build toward that season; teams out of the race reload or rebuild. Each strategy has a target season the plan aims at.`,
-        `Each season card compares every starting spot with the league's median starter at that spot (weak spots and strengths), lists players reaching their position's age cliff (QB 32, RB 26, WR 28, TE 29) as their projection falls, young players stepping up, and the team's picks in that year's draft.`,
+        `The call: <b>Contend</b> when this season's playoff odds (10,000 simulated seasons) are 50% or more; otherwise <b>Build</b> when next season's best lineup, as the roster stands, ranks in the top 7 of 12, and <b>Long build</b> below that. In the offseason a top-third lineup for the coming season contends. It's marked close within 2 points per game of a rank line or 15 points of 50% playoff odds.`,
+        `The outlook comes from other public Sleeper dynasty leagues (1 QB, 10 to 14 teams): how teams whose lineup ranked the same for the next season finished then and a season later. Lineup rank beat the standings at this on seasons held out of the fit. A rank two seasons out isn't shown: it added little, and the projected change between the two seasons was right only about half the time. Draft picks aren't counted in the rank (untested).`,
+        `Season cards compare every starting spot with the league's median starter at that spot. Tested on those leagues: a spot flagged weak for next season was below the median 69–85% of the time, against 34–41% for the rest. Age risk replaced fixed age cliffs, which flagged players two years too early.`,
       ])}`;
   }
 
@@ -753,7 +789,7 @@
   function teamWeights(t) {
     const key = (D.plan || {})[t?.roster_id]?.strategy?.key;
     const now = D.meta?.trades_count_now === false ? 0 : 0.4 + 1.2 * (t?.p_playoffs || 0);
-    return { now, later: ["reload", "rebuild"].includes(key) ? 1.1 : ["sustain", "allin", "run"].includes(key) ? 0.9 : 1 };
+    return { now, later: ["build", "long"].includes(key) ? 1.1 : key === "contend" ? 0.9 : 1 };
   }
   function assetWorth(k, w) {
     const pk = pickByKey(k);

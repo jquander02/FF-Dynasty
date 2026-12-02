@@ -131,31 +131,26 @@ class Phase3PipelineTest(ValuePipelineTest):
     def test_plan_and_export(self):
         plan = planner.build(self.store)
         self.assertEqual(plan["roster_id"], MY_ROSTER)
-        # the only roster with projected players has the best lineup in every season
-        self.assertEqual(plan["ranks"], {"rank_now": 1, "rank_next": 1, "rank_later": 1})
+        # the only roster with projected players has the best lineup in both seasons
+        self.assertEqual(plan["ranks"], {"rank_now": 1, "rank_next": 1})
         st = plan["strategy"]
-        self.assertIn(st["key"], ("sustain", "climb", "next", "deadline", "reload"))
-        self.assertTrue(st["title"] and st["summary"] and len(st["why"]) == 3)
-        self.assertEqual([y["season"] for y in plan["years"]], [2026, 2027, 2028])
+        self.assertIn(st["key"], ("contend", "build", "long"))
+        self.assertTrue(st["title"] and st["summary"] and len(st["why"]) >= 3)
+        seasons = [y["season"] for y in plan["years"]]
+        self.assertEqual(len(seasons), 2)
+        self.assertEqual(plan["later"]["season"], seasons[-1] + 1)
         for y in plan["years"]:
             self.assertTrue(y["goal"])
             self.assertEqual(y["rank"], 1)
             self.assertIsInstance(y["moves"], list)
-        self.assertTrue(any(d["round"] == 2 for d in plan["years"][2]["draft"]))  # 2028 2nd via roster 9
+        drafts = plan["years"][1]["draft"] + plan["later"]["draft"]
+        self.assertTrue(any(d["round"] == 2 for d in drafts))  # 2028 2nd via roster 9
         self.assertTrue(any(p["season"] == "2028" and p["round"] == 2 for p in plan["my_picks"]))
-        # nothing is both kept and sold
-        self.assertFalse({c["id"] for c in plan["keep"]} & {c["id"] for c in plan["sell"]})
-        self.assertIn("Rookie Unknown", [c["name"] for c in plan["keep"]] + [c["name"] for c in plan["sell"]])
-        # the exported plan has no buy or sell lists, and no player names in buy or sell advice
+        self.assertTrue(plan["outlook"]["half_next"] > 0.5)    # best lineup -> good odds
         from dynasty.export import public_plan
         pub = public_plan(plan)
         for k in ("buy", "sell", "chips", "sell_kind"):
             self.assertNotIn(k, pub)
-        names = {c["name"] for c in plan["buy"] + plan["sell"]}
-        for y in pub["years"]:
-            for m in y["moves"]:
-                if m.startswith(("Sell ", "Veterans to shop", "Before the week")):
-                    self.assertFalse(any(n in m for n in names), m)
         site = self.tmp / "site"
         export.run(self.store, site)
         d = site / "data"
@@ -169,28 +164,56 @@ class Phase3PipelineTest(ValuePipelineTest):
 
 
 class StrategyTest(unittest.TestCase):
-    """Strategy rules on synthetic teams: (playoff odds, lineup ranks now / next / in two seasons)."""
+    """The call on synthetic leagues: playoff odds and next season's lineup strengths."""
 
-    def pick(self, p, ranks):
+    def pick(self, p, strengths, in_season=True, me=1):
         lg = planner.League.__new__(planner.League)
-        lg.n, lg.rank, lg.sim = 12, {1: list(ranks)}, {1: {"p_playoffs": p, "p_title": 0.1}}
-        return lg._strategy(1)
+        rids = list(range(1, len(strengths) + 1))
+        lg.n, lg.rids, lg.in_season = len(rids), rids, in_season
+        lg.top, lg.build_cut = max(1, round(lg.n / 3)), max(round(lg.n / 3) + 1, round(lg.n * 7 / 12))
+        y = 1 if in_season else 0
+        lg.strength = {r: [0.0, 0.0] for r in rids}
+        for r, s in zip(rids, strengths):
+            lg.strength[r][y] = s
+        order = sorted(rids, key=lambda r: -lg.strength[r][y])
+        lg.order = [[], []]
+        lg.order[y] = [lg.strength[r][y] for r in order]
+        lg.rank = {r: [0, 0] for r in rids}
+        for i, r in enumerate(order, 1):
+            lg.rank[r][y] = i
+        lg.sim = {me: {"p_playoffs": p, "p_title": 0.1}} if in_season else {}
+        return lg._strategy(me)
 
-    def test_strategies(self):
-        cases = [
-            ((0.95, (1, 2, 3)), "sustain", 0),
-            ((0.90, (2, 6, 10)), "allin", 0),
-            ((0.85, (6, 6, 4)), "climb", 2),
-            ((0.61, (7, 11, 12)), "run", 0),
-            ((0.35, (6, 2, 3)), "next", 1),
-            ((0.40, (5, 7, 7)), "deadline", 0),
-            ((0.01, (9, 3, 2)), "reload", 1),
-            ((0.01, (10, 7, 3)), "reload", 2),
-            ((0.04, (10, 10, 11)), "rebuild", 2),
-        ]
-        for (p, ranks), key, target in cases:
-            got = self.pick(p, ranks)
-            self.assertEqual((got["key"], got["target"]), (key, target), (p, ranks))
+    def test_calls(self):
+        even = [130 - 5 * i for i in range(12)]          # 5 ppg apart: nothing is close
+        self.assertEqual(self.pick(0.9, even)["key"], "contend")
+        mid = even[:]; mid[0], mid[5] = mid[5], mid[0]   # me 6th next season
+        self.assertEqual(self.pick(0.1, mid)["key"], "build")
+        low = even[:]; low[0], low[9] = low[9], low[0]   # me 10th
+        self.assertEqual(self.pick(0.1, low)["key"], "long")
+        self.assertIsNone(self.pick(0.1, low)["close"])
+        # offseason: a top-third lineup for the coming season contends
+        self.assertEqual(self.pick(None, even, in_season=False)["key"], "contend")
+
+    def test_close_calls(self):
+        s = [130 - 5 * i for i in range(12)]
+        s[0] = (s[6] + s[7]) / 2 + 0.6     # me 0.6 ppg above the line between 7th and 8th
+        got = self.pick(0.05, s)
+        self.assertEqual((got["key"], got["close"]), ("build", "long"))
+        got = self.pick(0.55, [130 - 5 * i for i in range(12)])
+        self.assertEqual(got["key"], "contend")
+        self.assertEqual(got["close"], "build" if got["rank_next"] <= 7 else "long")
+
+    def test_rollover_labels(self):
+        """From the end of the fantasy season until the league renews, "this season" is the coming one,
+        so the season labels don't move when the league renews."""
+        reg = {"season": "2026", "season_type": "regular"}
+        off = {"season": "2026", "season_type": "off"}
+        off_new = {"season": "2027", "season_type": "off"}
+        self.assertEqual(planner.base_season(2026, "in_season", reg), (2026, True))
+        self.assertEqual(planner.base_season(2026, "complete", off), (2027, False))
+        self.assertEqual(planner.base_season(2026, "complete", off_new), (2027, False))
+        self.assertEqual(planner.base_season(2027, "pre_draft", off_new), (2027, False))
 
     def test_lineup_slots(self):
         players = [("q", "QB", 20), ("r1", "RB", 15), ("r2", "RB", 10), ("r3", "RB", 9),

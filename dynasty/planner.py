@@ -1,25 +1,36 @@
-"""Team planner: the best way forward for every team, and a plan for each of the next three seasons.
+"""Team planner: where each team stands, from numbers that were tested (audit of Dec 2, 2026).
 
-Strategy comes from this season's playoff and title odds and each team's projected best-lineup
-strength this season, next season and the one after (ranked against the league):
+Outlook
+  This season's playoff and title odds come from the season simulation. The future is next season's
+  best-lineup rank (market-implied points per game for the roster as it stands), with how often teams
+  at that rank finished in the top half and top third of their league the next season and two
+  seasons later, in public Sleeper dynasty leagues (dynasty/data/outlook_odds.json). Lineup rank
+  beat the standings at this, held out on 2024 -> 2025.
 
-  Stay on top             contending now and still a top lineup two seasons out
-  Push for the title      contending now, but the lineup fades by two seasons out
-  Build for next season   in the playoff hunt now, much stronger later: don't spend the future
-  Decide at the deadline  on the bubble now, no stronger later: buy only if the odds climb
-  Reload                  out of the race now, close to a top lineup within a season or two
-  Rebuild                 out of the race now and short of a top lineup in both later seasons
+  The two-seasons-out rank isn't used: in those leagues it added little over next season's rank,
+  and the projected change between the two seasons was right only about half the time. So there's
+  no "target season" beyond next season.
 
-Each strategy has a target season, the one the team aims to win. From it:
-  buy    players on other teams who'd start for this team in the target season, held by teams
-         that won't start them in *their* target season (so they're realistically available)
-  sell   builders: players who won't help in the target season (age cliff, falling projection,
-         or not good enough to start by then), with the teams they'd start for.
-         contenders: "trade chips", bench depth and future picks to spend on upgrades
-  keep   the players the target season is built on
-  years  2026 (rest of season), 2027 and 2028: lineup rank as the roster stands, weak and strong
-         spots against the league's median starter at each slot, players aging out and rising,
-         draft picks that year, and the moves for that season
+Call
+  Contend  this season's playoff odds are 50% or more (in the offseason: a top-third lineup for
+           the coming season)
+  Build    otherwise, next season's lineup ranks in the top 7 of 12
+  Long build  otherwise
+  "Close" when the team is within 2 points per game of a rank boundary, or within 15 points of 50%
+  playoff odds.
+
+Seasons
+  Two season cards (this or the coming season, and the next): lineup rank, weak spots and strengths
+  against the league's median starter at each slot (tested: a spot flagged weak for next season was
+  below the median 69-85% of the time), draft picks. The season after shows picks only.
+
+Age risk
+  For starter-level players: how often starters at his position and age were still starter-level
+  two seasons later, NFL 2014-25 (dynasty/data/age_risk.json). Age only counts where it beat a flat
+  rate on held-out seasons (RB and WR); QB and TE show their position's rate.
+
+Seasons are labelled by the league's year: from the end of the fantasy season until the league
+renews, "this season" is the coming one, as the projections are.
 """
 
 from __future__ import annotations
@@ -27,26 +38,62 @@ from __future__ import annotations
 import json
 import statistics
 from collections import Counter, defaultdict
+from datetime import date
+from pathlib import Path
 
 from .projections import FLEX_ELIGIBLE, POSITIONS
 from .store import Store
 from .teams import OUT_STATUSES
 
-CLIFF = {"QB": 32, "RB": 26, "WR": 28, "TE": 29}
 KEYS = ("ppg_ros", "ppg_y1", "ppg_y2")
-YEARS = 3
+YEARS = 2
+DATA = Path(__file__).parent / "data"
+CLOSE_PPG = 2.0
+CLOSE_P = 0.15
+HIGH_RISK = 0.35          # under this share of starters still starting two seasons later
 
-STRATEGY = {
-    "sustain": "Stay on top",
-    "allin": "Push for the title",
-    "climb": "Compete now, peak in {target}",
-    "run": "Make a run, then retool",
-    "next": "Build for {target}",
-    "deadline": "Decide at the deadline",
-    "reload": "Reload for {target}",
-    "rebuild": "Rebuild for {target}",
+CALL = {"contend": "Contend in {season}", "build": "Build for {next}", "long": "Long build"}
+SUMMARY = {
+    "contend": "In the race this season. The lineup's rank next season says how long the window stays open.",
+    "build": "Out of this season's race, with a lineup that ranks in the top seven for next season as it stands.",
+    "long": "Out of this season's race, and next season's lineup ranks in the bottom five as it stands. "
+            "Teams there rarely turn it around within a season.",
 }
-CONTENDING = ("sustain", "allin", "climb", "run")
+
+
+def _load(name: str) -> dict:
+    try:
+        return json.loads((DATA / name).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+ODDS = _load("outlook_odds.json")
+RISK = _load("age_risk.json")
+
+
+def scale_rank(rank: int, n: int, to: int = 12) -> int:
+    """A rank in an n-team league on a `to`-team scale."""
+    return rank if n == to or n < 2 else max(1, min(to, round(1 + (rank - 1) * (to - 1) / (n - 1))))
+
+
+def outlook(rank_next: int, n: int) -> dict:
+    """Odds for a team whose lineup ranks `rank_next` for next season."""
+    if not ODDS.get("half_next"):
+        return {}
+    i = scale_rank(rank_next, n, ODDS.get("rank_scale", 12)) - 1
+    return {"rank12": i + 1, "half_next": ODDS["half_next"][i], "third_next": ODDS["third_next"][i],
+            "half_two": ODDS["half_two"][i], "third_two": ODDS["third_two"][i],
+            "n": ODDS["n_next"][i], "n_two": ODDS["n_two"][i]}
+
+
+def age_risk(pos: str | None, age: float | None) -> dict | None:
+    """Share of starter-level players at this position and age still starter-level two seasons later."""
+    P = (RISK.get("positions") or {}).get(pos)
+    if not P or age is None:
+        return None
+    a = str(max(21, min(37, int(age))))
+    return {"two": P["two"].get(a), "age_matters": bool(P.get("age_curve_two")), "n": P.get("n_two", {}).get(a, 0)}
 
 
 def lineup_slots(players: list[tuple], roster_positions: list[str]) -> list[dict]:
@@ -92,24 +139,36 @@ def _eligible(slot: dict, pos: str) -> bool:
     return slot["type"] == pos or pos in FLEX_ELIGIBLE.get(slot["type"], ())
 
 
+def base_season(league_season: int, status: str | None, state: dict) -> tuple[int, bool]:
+    """(the season the projections' "this season" refers to, whether it's being played now).
+    From the end of the fantasy season until the league renews, projections are for the coming season."""
+    in_season = str(state.get("season")) == str(league_season) and state.get("season_type") in ("regular", "post")
+    if in_season:
+        return league_season, True
+    return league_season + (1 if status == "complete" else 0), False
+
+
 class League:
     """Everything the planner needs, loaded once for all teams."""
 
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, today: date | None = None):
         from .trade import trades_count_now
-        self.trades_now = trades_count_now(store)   # same rule as the trade lab and finder
+        self.trades_now = trades_count_now(store)
         lg = store.query("SELECT * FROM league_season WHERE is_current=1")[0]
         self.lid = lid = lg["league_id"]
-        self.season = int(lg["season"])
+        self.league_season = int(lg["season"])
         self.positions = json.loads(lg["roster_positions"] or "[]")
         self.deadline = lg["trade_deadline"]
         st = store.query("SELECT body FROM raw_snapshot WHERE endpoint='state/nfl'")
-        self.week = (json.loads(st[0]["body"]) if st and st[0]["body"] else {}).get("week") or 0
-        # Sleeper allows trades through the deadline week itself
-        self.weeks_to_deadline = max(0, (self.deadline or 0) - self.week + 1) if self.deadline else None
+        state = json.loads(st[0]["body"]) if st and st[0]["body"] else {}
+        self.week = state.get("week") or 0
+        self.season, self.in_season = base_season(self.league_season, lg["status"], state)
+        self.weeks_to_deadline = (max(0, (self.deadline or 0) - self.week + 1)
+                                  if self.deadline and self.in_season else None)
+        self.today = today or date.today()
 
         self.tw = {r["roster_id"]: dict(r) for r in store.query("SELECT * FROM team_window")}
-        self.sim = {r["roster_id"]: dict(r) for r in store.query("SELECT * FROM season_sim")}
+        self.sim = {r["roster_id"]: dict(r) for r in store.query("SELECT * FROM season_sim")} if self.in_season else {}
         self.names = {
             r["roster_id"]: (r["n"] or "").strip() for r in store.query(
                 """SELECT r.roster_id, COALESCE(m.team_name, o.display_name) n FROM roster r
@@ -135,13 +194,17 @@ class League:
         self.picks = [dict(r) for r in store.query("SELECT * FROM pick_value ORDER BY season, round, exp_slot")]
         self.rids = sorted(self.rosters)
         self.n = len(self.rids) or 12
+        self.top = max(1, round(self.n / 3))
+        self.build_cut = max(self.top + 1, round(self.n * 7 / 12))
 
-        # lineups for each team and season, league medians per slot, ranks
         self.lineups = {rid: [self._lineup(rid, y) for y in range(YEARS)] for rid in self.rids}
         self.strength = {rid: [round(sum(s["ppg"] for s in lu), 1) for lu in self.lineups[rid]] for rid in self.rids}
         self.rank = {rid: [0] * YEARS for rid in self.rids}
+        self.order = []
         for y in range(YEARS):
-            for i, rid in enumerate(sorted(self.rids, key=lambda r: -self.strength[r][y]), 1):
+            order = sorted(self.rids, key=lambda r: -self.strength[r][y])
+            self.order.append([self.strength[r][y] for r in order])
+            for i, rid in enumerate(order, 1):
                 self.rank[rid][y] = i
         self.median = []
         for y in range(YEARS):
@@ -164,6 +227,13 @@ class League:
         p = self.proj.get(pid)
         return p["age"] + y if p and p.get("age") is not None else None
 
+    def kickoff_age(self, pid: str, y: int = 0):
+        """Age at the start (Sep 1) of season `self.season + y`."""
+        a = self.age(pid)
+        if a is None:
+            return None
+        return a + (date(self.season + y, 9, 1) - self.today).days / 365.25
+
     def pos(self, pid: str):
         p = self.proj.get(pid)
         return p["position"] if p else None
@@ -171,9 +241,16 @@ class League:
     def value(self, pid: str) -> float:
         return (self.val.get(pid) or {}).get("value") or 0.0
 
-    def past_cliff(self, pid: str, y: int) -> bool:
-        a, pos = self.age(pid, y), self.pos(pid)
-        return a is not None and pos in CLIFF and a >= CLIFF[pos] - 0.5
+    def starter_level(self, pid: str) -> bool:
+        """Among the top 12 QB / 24 RB / 36 WR / 12 TE by market value (the age-risk population)."""
+        p = self.proj.get(pid) or {}
+        cut = (RISK.get("starter_cut") or {}).get(p.get("position"))
+        return bool(cut and p.get("market_rank") and p["market_rank"] <= cut)
+
+    def risk(self, pid: str) -> dict | None:
+        if not self.starter_level(pid):
+            return None
+        return age_risk(self.pos(pid), self.kickoff_age(pid, 0))
 
     def card(self, pid: str) -> dict:
         p, v, i = self.proj.get(pid, {}), self.val.get(pid, {}), self.info.get(pid, {})
@@ -182,14 +259,14 @@ class League:
             "id": pid, "name": i.get("full_name") or p.get("name") or pid, "pos": p.get("position"),
             "nfl": i.get("team"), "age": p.get("age"), "val": round(v.get("value") or 0),
             "market": round(mkt) if mkt is not None else None,
-            "ppg_now": p.get("ppg_ros"), "ppg_next": p.get("ppg_y1"), "ppg_2y": p.get("ppg_y2"),
+            "ppg_now": p.get("ppg_ros"), "ppg_next": p.get("ppg_y1"),
         }
 
     # -- lineups --------------------------------------------------------------------
     def _lineup(self, rid: int, y: int) -> list[dict]:
         rows = []
         for pid in self.rosters[rid]:
-            if y == 0 and pid in self.hurt:
+            if y == 0 and self.in_season and pid in self.hurt:
                 continue
             ppg = self.ppg(pid, y)
             if ppg is not None:
@@ -202,7 +279,7 @@ class League:
     def upgrade(self, rid: int, y: int, pid: str) -> tuple[float, dict | None]:
         """PPG added if `pid` replaced the weakest starter he's eligible to replace on `rid` in season y."""
         pos, ppg = self.pos(pid), self.ppg(pid, y)
-        if pos is None or ppg is None or (y == 0 and pid in self.hurt):
+        if pos is None or ppg is None or (y == 0 and self.in_season and pid in self.hurt):
             return 0.0, None
         slots = [s for s in self.lineups[rid][y] if _eligible(s, pos)]
         if not slots:
@@ -210,55 +287,58 @@ class League:
         weakest = min(slots, key=lambda s: s["ppg"])
         return ppg - weakest["ppg"], weakest
 
-    # -- strategy -------------------------------------------------------------------
+    # -- call -----------------------------------------------------------------------
+    def next_y(self) -> int:
+        """Index of "next season" in the lineups: 1 in season, 0 (the coming season) in the offseason."""
+        return 1 if self.in_season else 0
+
+    def _boundary(self, rid: int, y: int, k: int) -> float | None:
+        """Points per game from the line between rank k and k+1 in season y (positive = above it)."""
+        o = self.order[y]
+        if k >= len(o):
+            return None
+        return self.strength[rid][y] - (o[k - 1] + o[k]) / 2
+
     def _strategy(self, rid: int) -> dict:
-        r0, r1, r2 = self.rank[rid]
+        ny = self.next_y()
+        rn = self.rank[rid][ny]
         sim = self.sim.get(rid, {})
-        p, pt = sim.get("p_playoffs") or 0.0, sim.get("p_title") or 0.0
-        top = max(1, round(self.n / 3))
-        contending = p >= 0.6 or (p >= 0.4 and r0 <= 3)
-        alive = p >= 0.2
-        future = min(r1, r2)
-        later_y = 1 if (r1 <= top + 1 or r1 <= r2) else 2
-        if contending:
-            if r0 <= top:
-                key, target = ("sustain" if r2 <= top + 1 else "allin"), 0
-            elif future <= top + 1:
-                key, target = "climb", later_y
-            else:
-                key, target = "run", 0
-        elif alive:
-            key, target = ("next", later_y) if (future <= top and future < r0) else ("deadline", 0)
-        elif future <= top + 2:
-            key, target = "reload", later_y
+        p, pt = sim.get("p_playoffs"), sim.get("p_title")
+
+        def by_rank(r):
+            return "contend" if (not self.in_season and r <= self.top) else "build" if r <= self.build_cut else "long"
+
+        if self.in_season and (p or 0) >= 0.5:
+            key = "contend"
         else:
-            key, target = "rebuild", 2
-        return {"key": key, "target": target, "p": p, "pt": pt}
-
-    def target(self, rid: int) -> int:
-        return self.strategy[rid]["target"]
-
-    def available(self, rid: int, pid: str) -> bool:
-        """Would team `rid` realistically move `pid`? Sellers (reload, rebuild) move veterans and
-        anyone outside their target-season lineup; everyone else moves only bench players who don't
-        start now or in their target season."""
-        st = self.strategy[rid]
-        age, T = self.age(pid), st["target"]
-        young_core = age is not None and age <= 24 and self.value(pid) >= 800
-        if st["key"] == "rebuild":
-            return not young_core and ((age is not None and age >= 26) or self.starts(rid, T, pid) is None)
-        if st["key"] in ("reload", "next", "climb"):
-            return not young_core and (self.starts(rid, T, pid) is None or self.past_cliff(pid, T))
-        return self.starts(rid, 0, pid) is None and self.starts(rid, T, pid) is None
+            key = by_rank(rn)
+        close = None
+        if self.in_season and p is not None and abs(p - 0.5) < CLOSE_P:
+            alt = by_rank(rn) if key == "contend" else "contend"
+            close = alt if alt != key else None
+        if close is None and (key != "contend" or not self.in_season):
+            for k in ((self.top, self.build_cut) if not self.in_season else (self.build_cut,)):
+                d = self._boundary(rid, ny, k)
+                if d is not None and abs(d) < CLOSE_PPG:
+                    other = by_rank(k + 1 if d > 0 else k)
+                    if other != key:
+                        close = other
+                        break
+        return {"key": key, "p": p or 0.0, "pt": pt or 0.0, "close": close, "rank_next": rn}
 
 
-def build_all(store: Store) -> dict:
-    """A plan for every team, keyed by roster id."""
+def build_all(store: Store, extend=None) -> dict:
+    """A plan for every team, keyed by roster id. `extend(league, roster_id, plan)` may add to each."""
     lg = League(store)
-    return {rid: _plan(lg, rid) for rid in lg.rids}
+    out = {}
+    for rid in lg.rids:
+        out[rid] = _plan(lg, rid)
+        if extend:
+            extend(lg, rid, out[rid])
+    return out
 
 
-def build(store: Store, roster_id: int | None = None) -> dict:
+def build(store: Store, roster_id: int | None = None, extend=None) -> dict:
     """Plan for one team (defaults to the configured user's team)."""
     lg = League(store)
     rid = roster_id
@@ -270,181 +350,87 @@ def build(store: Store, roster_id: int | None = None) -> dict:
             rid = r[0]["roster_id"] if r else None
     if rid is None or rid not in lg.rosters:
         return {}
-    return _plan(lg, rid)
+    plan = _plan(lg, rid)
+    if extend:
+        extend(lg, rid, plan)
+    return plan
 
 
 def _ord(n: int) -> str:
     return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
+def _pct(x) -> str:
+    return f"{round(100 * x)}%" if x is not None else "–"
+
+
 def _plan(lg: League, rid: int) -> dict:
     st = lg.strategy[rid]
-    key, T = st["key"], st["target"]
+    key, ny = st["key"], lg.next_y()
     season = lg.season
-    tseason = season + T
+    next_season = season + 1 if lg.in_season else season
     r = lg.rank[rid]
     tw, sim = lg.tw.get(rid, {}), lg.sim.get(rid, {})
-    dl = lg.deadline
-    open_deadline = bool(lg.weeks_to_deadline) and lg.trades_now
     young_val = tw.get("value_young") or 0
     pval = tw.get("player_value") or 0
+    odds = outlook(r[ny], lg.n)
 
-    title = STRATEGY[key].format(target=tseason)
-    if key == "allin" and st["pt"] < 0.10:
-        title = "Win now while it lasts"
-    summary = {
-        "sustain": f"A top lineup now and still one in {season + 2}. Add for this year's title with bench depth and "
-                   f"distant picks, and keep the young core.",
-        "allin": f"A top lineup now that fades by {season + 2}. Spend future picks and young bench players on starters "
-                 f"for this year and next, then retool.",
-        "climb": f"Winning now with a lineup that ranks {_ord(r[0])}, and better by {tseason}. Make cheap moves for "
-                 f"this year's playoffs, but keep picks and young players for {tseason}.",
-        "run": f"Winning now with a lineup that ranks {_ord(r[0])} and fades fast. Add cheap veterans for the playoff run "
-               f"without paying in firsts, then sell aging starters in the offseason.",
-        "next": f"In the playoff hunt, but the lineup is much stronger in {tseason}. Don't spend picks or young players "
-                f"chasing this year; add starters for {tseason}.",
-        "deadline": f"On the playoff bubble with no stronger season ahead as the roster stands. Buy cheap upgrades only "
-                    f"if the playoff odds climb past 50% by week {dl}; otherwise sell veterans to contenders.",
-        "reload": f"Out of the race this year but close to a top lineup in {tseason}. Sell veterans who won't matter by "
-                  f"then, keep the young core, and add starters for {tseason}.",
-        "rebuild": f"Out of the race and short of a top lineup in the next two seasons. Turn veterans into picks and "
-                   f"young players and build toward {tseason}.",
-    }[key]
-    why = [
-        f"{round(st['p'] * 100)}% playoff odds and {round(st['pt'] * 100)}% title odds this season",
-        f"Best lineup ranks {_ord(r[0])} now, {_ord(r[1])} in {season + 1} and {_ord(r[2])} in {season + 2} of {lg.n}",
-        f"Total value ranks {_ord(lg.asset_rank[rid])}"
-        + (f", {round(100 * young_val / pval)}% of player value in players under 25" if pval else ""),
-    ]
+    title = CALL[key].format(season=season, next=next_season)
+    why = []
+    if lg.in_season:
+        why.append(f"{_pct(st['p'])} playoff odds and {_pct(st['pt'])} title odds this season")
+        why.append(f"Best lineup ranks {_ord(r[0])} now and {_ord(r[1])} for {season + 1} of {lg.n}, as the roster stands")
+    else:
+        why.append(f"Best lineup ranks {_ord(r[0])} for {season} and {_ord(r[1])} for {season + 1} of {lg.n}, as the roster stands")
+    if odds:
+        why.append(f"Teams whose lineup ranked {_ord(odds['rank12'])} of 12 for next season: {_pct(odds['half_next'])} "
+                   f"finished in the top half that season and {_pct(odds['half_two'])} the season after "
+                   f"({odds['n']:,} teams in other dynasty leagues)")
+    why.append(f"Total value ranks {_ord(lg.asset_rank[rid])}"
+               + (f", {round(100 * young_val / pval)}% of player value in players under 25" if pval else ""))
+    close_text = None
+    if st["close"]:
+        why_close = ("the playoff odds are near 50%" if lg.in_season and "contend" in (key, st["close"])
+                     else "the lineup is within 2 points per game of the next rank band")
+        close_text = f"Close call: {why_close}, so this could as easily be \"{CALL[st['close']].format(season=season, next=next_season)}\"."
 
-    # ---- buy: starters for the target season from teams that don't need them then ----------
-    buy = []
-    for o in lg.rids:
-        if o == rid:
-            continue
-        for pid in lg.rosters[o]:
-            v = lg.value(pid)
-            if v < 500 or not lg.available(o, pid):
-                continue
-            if T > 0 and lg.past_cliff(pid, T):
-                continue
-            up, slot = lg.upgrade(rid, T, pid)
-            if up < 1.0 or slot is None:
-                continue
-            ok = lg.strategy[o]
-            if ok["key"] in ("reload", "rebuild"):
-                why_avail = f"{lg.names.get(o)} is building for {season + ok['target']}"
-            else:
-                why_avail = f"on {lg.names.get(o)}'s bench"
+    # ---- age risk: starter-level players on this roster ---------------------------------------
+    risk = []
+    for pid in lg.rosters[rid]:
+        rk = lg.risk(pid)
+        if rk and rk["two"] is not None:
             c = lg.card(pid)
-            c.update(roster_id=o, team=lg.names.get(o), owner_strategy=STRATEGY[ok["key"]].format(target=season + ok["target"]),
-                     upgrade_ppg=round(up, 1), season=season + T, slot=slot["label"],
-                     reason=f"Would start at {slot['label']} in {season + T} (+{up:.1f} ppg); {why_avail}",
-                     score=up * 1000 / max(v, 400))
-            buy.append(c)
-    buy.sort(key=lambda c: -c["score"])
-    per_owner, kept = Counter(), []
-    for c in buy:
-        if per_owner[c["roster_id"]] >= 2:
-            continue
-        per_owner[c["roster_id"]] += 1
-        kept.append(c)
-    buy = kept[:12]
+            c.update(kickoff_age=round(lg.kickoff_age(pid, 0), 1), still_two=rk["two"], age_matters=rk["age_matters"],
+                     high=rk["two"] < HIGH_RISK)
+            risk.append(c)
+    risk.sort(key=lambda c: (c["still_two"], -c["val"]))
 
-    # ---- sell (builders) or trade chips (contenders) ----------------------------------------
-    contending = key in CONTENDING
-    sell = []
+    # ---- build around: starters next season and young players ---------------------------------
+    keep = []
     for pid in lg.rosters[rid]:
-        v = lg.value(pid)
-        if v < 500 or lg.pos(pid) is None:
-            continue
-        in_t = lg.starts(rid, T, pid)
-        nxt = lg.starts(rid, min(T + 1, YEARS - 1), pid)
-        age, now_ppg, t_ppg = lg.age(pid), lg.ppg(pid, 0) or 0.0, lg.ppg(pid, T) or 0.0
-        young_core = age is not None and age <= 24 and v >= 800
-        if contending:
-            if lg.starts(rid, 0, pid) or (key in ("sustain", "climb") and (nxt or in_t)):
-                continue
-            reason = "Bench depth: doesn't start this season" + ("" if nxt else " or next")
-            rank_reason = 0
-        elif key == "deadline":
-            if age is None or age < 27:
-                continue
-            reason = "Veteran to sell if the playoff odds don't climb by the deadline"
-            if lg.past_cliff(pid, 1):
-                reason = f"Past his age cliff by {season + 1}: sell if the playoff odds don't climb"
-            rank_reason = 0 if lg.past_cliff(pid, 1) else 1
-        else:
-            if young_core:
-                continue
-            if in_t:
-                continue
-            rising = age is not None and age <= 24 and (lg.ppg(pid, 2) or 0) > now_ppg
-            if rising and nxt:
-                continue  # young and on the way up: part of the plan
-            if lg.past_cliff(pid, T):
-                reason, rank_reason = f"Past his age cliff by {tseason}", 0
-            elif now_ppg > 0 and t_ppg < 0.85 * now_ppg:
-                reason, rank_reason = f"Projected to fall from {now_ppg:.1f} to {t_ppg:.1f} ppg by {tseason}", 1
-            else:
-                reason, rank_reason = f"Won't make your best lineup in {tseason}", 2
-        buyers = []
-        for b in lg.rids:
-            if b == rid:
-                continue
-            tb = lg.target(b)
-            if tb == 0 and pid in lg.hurt:
-                tb = 1  # out now: a contender would be buying him for next season
-            if tb > 0 and lg.past_cliff(pid, tb):
-                continue
-            up, slot = lg.upgrade(b, tb, pid)
-            if up >= 0.8 and slot is not None:
-                buyers.append({"roster_id": b, "team": lg.names.get(b), "upgrade_ppg": round(up, 1),
-                               "season": season + tb})
-        buyers.sort(key=lambda x: (x["season"] != season, -x["upgrade_ppg"]))
-        c = lg.card(pid)
-        c.update(reason=reason, buyers=buyers[:3], kind="player", _order=rank_reason,
-                 past_cliff=lg.past_cliff(pid, 0), projected_drop=round(1 - t_ppg / now_ppg, 2) if now_ppg else 0.0)
-        sell.append(c)
-    sell.sort(key=lambda c: (c["_order"], -c["val"]))
-    for c in sell:
-        c.pop("_order", None)
-    sell = sell[:10]
-
-    picks_owned = [p for p in lg.picks if p["owner_roster_id"] == rid]
-    chips = []
-    if contending:
-        for p in picks_owned:
-            if (p["value"] or 0) < 300:
-                continue
-            far = int(p["season"]) >= season + 2
-            chips.append({"season": p["season"], "round": p["round"], "from": lg.names.get(p["original_roster_id"]),
-                          "own": p["original_roster_id"] == rid, "exp_slot": p["exp_slot"], "value": round(p["value"] or 0),
-                          "reason": "Far enough out to spend now" if far else "Spend only for a real upgrade"})
-        chips.sort(key=lambda c: (-int(c["season"]), -c["value"]))
-
-    # ---- keep: what the target season is built on --------------------------------------------
-    keep, selling = [], {c["id"] for c in sell}
-    for pid in lg.rosters[rid]:
-        if pid in selling:
-            continue
-        s_t = lg.starts(rid, T, pid)
+        s_n = lg.starts(rid, ny, pid)
         age = lg.age(pid)
-        young = age is not None and age < 25 and lg.value(pid) >= 800 and not contending
-        if not s_t and not young:
+        young = age is not None and age < 25 and lg.value(pid) >= 800
+        if not s_n and not young:
             continue
         c = lg.card(pid)
-        c["reason"] = (f"Starts at {s_t['label']} in {tseason} ({s_t['ppg']:.1f} ppg)" if s_t
-                       else f"Young, projected {lg.ppg(pid, 2) or 0:.1f} ppg in {season + 2}")
+        c["reason"] = (f"Starts at {s_n['label']} in {next_season} ({s_n['ppg']:.1f} ppg)" if s_n
+                       else f"Young, projected {lg.ppg(pid, 1) or 0:.1f} ppg in {season + 1}")
         keep.append(c)
     keep.sort(key=lambda c: -c["val"])
     keep = keep[:8]
 
-    # ---- season-by-season plan ---------------------------------------------------------------
+    # ---- season cards -------------------------------------------------------------------------
+    picks_owned = [p for p in lg.picks if p["owner_roster_id"] == rid]
+
+    def draft_of(sy):
+        return [{"round": p["round"], "from": lg.names.get(p["original_roster_id"]),
+                 "own": p["original_roster_id"] == rid, "exp_slot": p["exp_slot"], "value": round(p["value"] or 0)}
+                for p in picks_owned if int(p["season"]) == sy]
+
     years = []
     for y in range(YEARS):
         sy = season + y
-        goal = _goal(key, T, y, r[y], st["pt"])
         lu = lg.lineups[rid][y]
         holes, strong = [], []
         for s in lu:
@@ -457,31 +443,17 @@ def _plan(lg: League, rid: int) -> dict:
                 strong.append(item)
         holes.sort(key=lambda h: h["gap"])
         strong.sort(key=lambda h: -h["gap"])
-        aging, rising = [], []
-        for pid in lg.rosters[rid]:
-            if lg.value(pid) < 800 and not lg.starts(rid, max(0, y - 1), pid):
-                continue
-            nm = lg.card(pid)["name"]
-            if lg.past_cliff(pid, y) and (y == 0 or not lg.past_cliff(pid, y - 1)):
-                prev = lg.ppg(pid, y - 1) if y > 0 else None
-                cur = lg.ppg(pid, y) or 0.0
-                if y == 0 or (prev and cur < 0.9 * prev):
-                    aging.append({"id": pid, "name": nm, "pos": lg.pos(pid), "age": round(lg.age(pid, y), 1),
-                                  "starts": lg.starts(rid, y, pid) is not None})
-            if y > 0 and (lg.age(pid) or 99) < 25:
-                d = (lg.ppg(pid, y) or 0) - (lg.ppg(pid, y - 1) or 0)
-                if d >= 2.0 and (lg.ppg(pid, y) or 0) >= 8:
-                    rising.append({"id": pid, "name": nm, "pos": lg.pos(pid), "ppg": round(lg.ppg(pid, y), 1),
-                                   "gain": round(d, 1)})
-        draft = [{"round": p["round"], "from": lg.names.get(p["original_roster_id"]),
-                  "own": p["original_roster_id"] == rid, "exp_slot": p["exp_slot"], "value": round(p["value"] or 0)}
-                 for p in picks_owned if int(p["season"]) == sy]
+        draft = draft_of(sy)
+        goal = _goal(key, y, r[y], st["pt"], lg)
         years.append({
             "season": sy, "goal": goal, "rank": r[y], "strength": lg.strength[rid][y],
-            "median_strength": round(lg.median_strength[y], 1),
-            "holes": holes[:3], "strong": strong[:3], "aging": aging[:4], "rising": rising[:4], "draft": draft,
-            "moves": _moves(lg, rid, key, T, y, goal, holes[:3], aging, rising, draft, [], [], open_deadline),   # no buy or sell names
+            "median_strength": round(lg.median_strength[y], 1), "now": lg.in_season and y == 0,
+            "holes": holes[:3], "strong": strong[:3], "draft": draft,
+            "moves": _moves(lg, rid, y, holes[:3], draft, risk),
         })
+    later = {"season": season + YEARS, "draft": draft_of(season + YEARS),
+             "high_risk": [{"id": c["id"], "name": c["name"], "pos": c["pos"], "still_two": c["still_two"]}
+                           for c in risk if c["high"]]}
 
     my_picks = [
         {"season": p["season"], "round": p["round"], "from": lg.names.get(p["original_roster_id"]),
@@ -493,8 +465,11 @@ def _plan(lg: League, rid: int) -> dict:
     return {
         "roster_id": rid,
         "window": tw.get("window"),
-        "strategy": {"key": key, "title": title, "summary": summary, "target_season": tseason, "why": why},
-        "ranks": {"rank_now": r[0], "rank_next": r[1], "rank_later": r[2]},
+        "season": season, "in_season": lg.in_season,
+        "strategy": {"key": key, "title": title, "summary": SUMMARY[key], "target_season": next_season,
+                     "why": why, "close": st["close"], "close_text": close_text},
+        "outlook": {**odds, "next_season": next_season} if odds else {},
+        "ranks": {"rank_now": r[0], "rank_next": r[1]},
         "record": f"{rk.get('wins') or 0}-{rk.get('losses') or 0}" + (f"-{rk['ties']}" if rk.get("ties") else ""),
         "exp_wins": sim.get("exp_wins"),
         "p_playoffs": sim.get("p_playoffs"),
@@ -502,49 +477,30 @@ def _plan(lg: League, rid: int) -> dict:
         "p_first_pick": sim.get("p_first_pick"),
         "p_top3": sim.get("p_top3"),
         "exp_slot": sim.get("exp_slot"),
-        "trade_deadline_week": dl,
+        "trade_deadline_week": lg.deadline,
         "weeks_to_deadline": lg.weeks_to_deadline,
         "assets": {"players": tw.get("player_value"), "picks": tw.get("pick_value"), "total": tw.get("total_assets"),
                    "rank": lg.asset_rank[rid]},
         "years": years,
-        "buy": buy,
-        "sell": sell,
-        "chips": chips[:8],
-        "sell_kind": "chips" if contending else ("shop" if key == "deadline" else "sell"),
+        "later": later,
+        "risk": risk,
         "keep": keep,
         "my_picks": my_picks,
     }
 
 
-def _goal(key: str, T: int, y: int, rank: int, p_title: float) -> str:
-    if key == "sustain":
-        return "Win the title" if y == 0 and p_title >= 0.10 else "Contend"
-    if key == "allin":
+def _goal(key: str, y: int, rank: int, p_title: float, lg: League) -> str:
+    if key == "contend":
         if y == 0:
             return "Win the title" if p_title >= 0.10 else "Contend"
-        return "Contend" if rank <= 5 else "Retool"
-    if key == "climb":
-        if y == 0:
-            return "Make the playoffs"
-        return "Contend" if y >= T else "Build"
-    if key == "run":
-        if y == 0:
-            return "Make the playoffs"
-        return "Contend" if rank <= 4 else "Retool"
-    if key == "deadline":
-        if y == 0:
-            return "Push or sell"
-        return "Contend" if rank <= 4 else "Retool"
-    if key == "next":
-        if y == 0:
-            return "Make the playoffs"
-        return "Contend" if y >= T else "Build"
-    if key == "reload":
-        if y == 0:
+        return "Contend" if rank <= lg.top + 1 else "Retool"
+    if key == "build":
+        if y == 0 and lg.in_season:
             return "Sell and reload"
-        return "Contend" if y >= T else "Build"
-    # rebuild
-    return ("Sell and collect", "Develop", "Aim to contend")[y]
+        return "Push for the playoffs" if y == lg.next_y() else "Reassess"
+    if y == 0 and lg.in_season:
+        return "Sell and collect"
+    return "Develop"
 
 
 def _names(items: list[dict], k: int = 2) -> str:
@@ -552,70 +508,25 @@ def _names(items: list[dict], k: int = 2) -> str:
     return " and ".join(names) if len(names) <= 2 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
-def _moves(lg: League, rid: int, key: str, T: int, y: int, goal: str, holes, aging, rising, draft, buy, sell,
-           open_deadline: bool) -> list[str]:
-    season, sy, dl = lg.season, lg.season + y, lg.deadline
+def _moves(lg: League, rid: int, y: int, holes, draft, risk) -> list[str]:
+    """Plain facts for a season card. One projection source per comparison (no now-vs-later ppg)."""
     out = []
-    if y == 0:
-        if not open_deadline:
-            out.append("The trade deadline has passed: set the best lineup each week and plan the offseason.")
-        elif goal == "Win the title" or (goal == "Contend" and key in ("sustain", "allin")):
-            fits = [b for b in buy if b["season"] == sy]
-            hole = holes[0]["slot"] if holes else None
-            if fits:
-                adds = ", ".join(f"{b['name']} ({b['slot']}, +{b['upgrade_ppg']} ppg)" for b in fits[:3])
-                out.append(f"Before the week {dl} deadline, add a starter: {adds}.")
-            elif hole:
-                out.append(f"Before the week {dl} deadline, look for an upgrade at {hole}.")
-            out.append("Pay with bench depth and picks two or more years out; keep players who start next season.")
-        elif goal == "Make the playoffs" and key == "run":
-            cheap = [b for b in buy if b["season"] == sy and b["val"] <= 2500]
-            out.append(f"Before the week {dl} deadline, add cheap veterans" + (f" such as {_names(cheap, 3)}." if cheap else "."))
-            out.append("Don't pay in firsts or young starters: this lineup fades after this season.")
-        elif goal == "Make the playoffs" and key == "climb":
-            out.append(f"Only cheap upgrades before the week {dl} deadline: keep picks and young players for {lg.season + T}.")
-        elif goal == "Make the playoffs":
-            out.append("Hold at the deadline: don't trade picks or young players for a run this year.")
-        elif goal == "Push or sell":
-            out.append(f"If the playoff odds pass 50% by week {dl}, buy cheap veterans; if not, sell them.")
-            if sell:
-                out.append(f"Veterans to shop if it goes wrong: {_names(sell, 3)}.")
+    sy = lg.season + y
+    if y == 0 and lg.in_season:
+        if lg.weeks_to_deadline and lg.trades_now:
+            out.append(f"Trade deadline: week {lg.deadline}.")
         else:
-            if sell:
-                out.append(f"Sell {_names(sell, 3)} to contenders before the week {dl} deadline.")
-            out.append("Keep young starters; ask for firsts and players 24 or younger in return.")
-        riding = [a for a in aging if a["starts"]]
-        if riding and goal in ("Win the title", "Make the playoffs"):
-            out.append(f"Ride {_names(riding, 2)} this year; {'they are' if len(riding) > 1 else 'he is'} at the age "
-                       f"cliff, so plan to replace {'them' if len(riding) > 1 else 'him'} within a year.")
-        return out
-
+            out.append("The trade deadline has passed; trading reopens with the new league year.")
     if draft:
         firsts = [d for d in draft if d["round"] == 1]
         line = f"Draft: {len(draft)} pick{'s' if len(draft) != 1 else ''}"
         if firsts:
             slots = ", ".join(f"1.{round(d['exp_slot']):02d}" if d.get("exp_slot") else "1st" for d in firsts)
             line += f", including {'a first' if len(firsts) == 1 else f'{len(firsts)} firsts'} (about {slots})"
-        out.append(line + ".")
-    elif goal in ("Build", "Develop", "Sell and collect"):
-        out.append(f"No picks in the {sy} draft: buy back in with veterans.")
-    last = [a for a in aging if a["starts"] and goal in ("Contend", "Aim to contend")]
-    move = [a for a in aging if a not in last]
-    if last:
-        out.append(f"Last good season before the age cliff for {_names(last, 2)}.")
-    if move:
-        out.append(f"Aging out by {sy}: {_names(move, 3)}.")
-    if rising:
-        out.append(f"Stepping up: {_names(rising, 3)}.")
-    if holes:
-        h = holes[0]
-        need = ", ".join(x["slot"] for x in holes)
-        if goal in ("Contend", "Aim to contend"):
-            fits = [b for b in buy if b["season"] == sy]
-            tip = f" Targets: {_names(fits, 2)}." if fits else ""
-            out.append(f"Fill {need}: your {h['slot']} projects {h['ppg']} ppg against a league median of {h['median']}.{tip}")
-        else:
-            out.append(f"Weak spots to build for: {need}.")
-    if goal == "Retool" and (y == 1 or _goal(key, T, y - 1, 99, 0) != "Retool"):
-        out.append(f"Retool before {sy}: sell starters who won't last and restock with young players.")
+        out.append(line + ". Rookies aren't in the lineup rank (untested).")
+    if y == YEARS - 1:
+        high = [c for c in risk if c["high"]]
+        if high:
+            out.append(f"Age risk: {_names(high, 3)} (under {round(100 * HIGH_RISK)}% of starters like "
+                       f"{'them' if len(high) > 1 else 'him'} were still starting two seasons later).")
     return out
