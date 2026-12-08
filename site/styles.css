@@ -585,3 +585,8 @@ td small.rk { display: block; font-size: 11px; color: var(--muted); }
 .credit a { color: inherit; text-decoration: underline; }
 .h2h td, .h2h th { white-space: nowrap; padding-left: 8px; padding-right: 8px; }
 .h2h tr.me td { font-weight: 600; }
+.h2h .rname { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.rec td:first-child, .rec th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 34vw; max-width: 42vw; white-space: normal; }
+.rec thead th:first-child { background: linear-gradient(var(--surface-2), var(--surface-2)), var(--surface); z-index: 2; }
+@media (min-width: 600px) { .rec td:first-child, .rec th:first-child { min-width: 0; max-width: none; } }
+.rec tr.me td:first-child, .h2h tr.me .rname { background: linear-gradient(var(--marker-soft), var(--marker-soft)), var(--surface); }
