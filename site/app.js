@@ -9,7 +9,7 @@
   const panel = sheet.querySelector(".sheet-panel");
   const POS_ORDER = ["QB", "RB", "WR", "TE", "K", "DEF"];
   const SKILLPOS = ["QB", "RB", "WR", "TE"];
-  const FILES = ["meta", "teams", "history", "trades", "rosters", "picks", "activity", "values", "plan", "owners",
+  const FILES = ["meta", "teams", "history", "records", "trades", "rosters", "picks", "activity", "values", "plan", "owners",
                  "weekly", "schedule", "sim", "player_moves"];
 
   const state = {
@@ -1436,6 +1436,82 @@
     `Every trade, waiver claim, free-agent add, drop and draft pick a player has been part of in this league, all seasons, from Sleeper's records. Newest first.`,
     `Trades show what the player's old team got back. Waiver claims show the winning bid. Adds / drops counts waiver claims, free-agent adds and drops; Total also counts trades and draft picks.`,
   ]);
+  // ---------------------------------------------------------------- Records (dynasty/records.py)
+  function renderRecords() {
+    const R = D.records;
+    if (!R || !R.managers?.length) return `<div class="empty"><b>No games yet</b>Records fill in after the next refresh.</div>`;
+    const M = R.managers;
+    const label = (m) => (m.roster_id != null && teamOf(m.roster_id) ? teamHTML(m.roster_id) : `${esc(m.team)}${userTag(m.owner)}`);
+    const plain = (u) => { const m = M.find((x) => x.user_id === u); return m ? (m.roster_id != null && teamOf(m.roster_id) ? teamOf(m.roster_id).team : m.team) : "?"; };
+    const wl = (r) => (r && r.g ? `${r.w}–${r.l}${r.t ? `–${r.t}` : ""}` : "–");
+    const pctOf = (r) => (r && r.g ? (r.w + 0.5 * r.t) / r.g : null);
+    const cls = (r) => { const p = pctOf(r); return p == null ? "" : p > 0.5 ? "up" : p < 0.5 ? "down" : ""; };
+    const per = (x, r) => (r.g ? f1(x / r.g) : "–");
+    const partName = (p) => `Weeks ${p.from}–${p.to}`;
+    const allCols = [
+      { key: "team", label: "Team", wide: 1, value: (m) => plain(m.user_id), html: (m) => label(m) },
+      { key: "rec", label: "Record", num: 1, value: (m) => m.win_pct, html: (m) => wl(m.all) },
+      { key: "pct", label: "Win %", num: 1, value: (m) => m.win_pct, html: (m) => (m.win_pct != null ? pct(m.win_pct) : "–") },
+      { key: "pf", label: "PF / game", num: 1, value: (m) => m.all.pf / (m.all.g || 1), html: (m) => per(m.all.pf, m.all) },
+      { key: "pa", label: "PA / game", num: 1, value: (m) => m.all.pa / (m.all.g || 1), html: (m) => per(m.all.pa, m.all) },
+      { key: "po", label: "Playoffs", num: 1, value: (m) => pctOf(m.playoff) ?? -1, html: (m) => (m.playoff.g ? wl(m.playoff) : `<span class="muted">–</span>`) },
+      { key: "titles", label: "Titles", num: 1, value: (m) => m.titles.length, html: (m) => (m.titles.length ? `${m.titles.length} <small class="muted">${m.titles.join(", ")}</small>` : "–") },
+    ];
+    const partCols = [
+      { key: "team", label: "Team", wide: 1, value: (m) => plain(m.user_id), html: (m) => label(m) },
+      ...R.parts.map((p) => ({ key: p.key, label: partName(p), num: 1, value: (m) => pctOf(m.parts[p.key]) ?? -1, html: (m) => `<span class="${cls(m.parts[p.key])}">${wl(m.parts[p.key])}</span>` })),
+      { key: "playoff", label: "Playoffs", num: 1, value: (m) => pctOf(m.playoff) ?? -1, html: (m) => `<span class="${cls(m.playoff)}">${wl(m.playoff)}</span>` },
+    ];
+    const seasonCols = [
+      { key: "team", label: "Team", wide: 1, value: (m) => plain(m.user_id), html: (m) => label(m) },
+      ...R.seasons.map((y) => ({ key: `s${y}`, label: y, num: 1, value: (m) => pctOf(m.seasons[y]) ?? -1,
+        html: (m) => `<span class="${cls(m.seasons[y])}">${wl(m.seasons[y])}</span>${m.titles.includes(y) ? " 🏆" : ""}` })),
+    ];
+    // head-to-head grid: row team's record against each column team
+    const order = M.map((m) => m.user_id);
+    const abbr = (u) => { const n = plain(u); return n.length > 10 ? `${n.slice(0, 9)}…` : n; };
+    const grid = `<div class="table h2h"><table>
+      <thead><tr><th class="wide">vs</th>${order.map((u) => `<th class="num" title="${esc(plain(u))}">${esc(abbr(u))}</th>`).join("")}</tr></thead>
+      <tbody>${order.map((u) => `<tr class="${M.find((m) => m.user_id === u)?.roster_id === state.team ? "me" : ""}"><td class="wide">${esc(plain(u))}</td>${order.map((o) => {
+        if (o === u) return `<td class="num muted">·</td>`;
+        const r = R.h2h[u]?.[o]?.rec;
+        return `<td class="num"><span class="${cls(r)}">${wl(r)}</span></td>`;
+      }).join("")}</tr>`).join("")}</tbody></table></div>`;
+    // one team's history against everyone
+    const meU = M.find((m) => m.roster_id === focusTeam())?.user_id || order[0];
+    const opps = Object.entries(R.h2h[meU] || {}).sort((a, b) => (pctOf(b[1].rec) - pctOf(a[1].rec)) || (b[1].rec.g - a[1].rec.g));
+    const gameLine = (g) => `<span class="${g.pf > g.pa ? "up" : g.pf < g.pa ? "down" : ""}">${g.pf > g.pa ? "W" : g.pf < g.pa ? "L" : "T"} ${f1(g.pf)}–${f1(g.pa)}</span> <small class="muted">${esc(g.season)} wk ${g.week}${g.kind === "playoff" ? ", playoffs" : ""}</small>`;
+    const history = opps.map(([o, v]) => `<div class="lrow"><span class="lname"><b>${esc(plain(o))}</b>
+        <span class="meta why">${v.games.slice().reverse().map((g) => `<span>${gameLine(g)}</span>`).join("")}</span></span>
+        <span class="val"><b class="${cls(v.rec)}">${wl(v.rec)}</b><small>${f1(v.rec.pf)}–${f1(v.rec.pa)}</small></span></div>`).join("");
+    const N = R.notable || {};
+    const nameU = (u) => esc(plain(u));
+    const scoreRow = (x) => `<div class="lrow"><span class="lname">${nameU(x.user)} <span class="meta"><span>vs ${nameU(x.opp)}</span><span>${esc(x.season)} wk ${x.week}${x.kind === "playoff" ? ", playoffs" : ""}</span></span></span><span class="val"><b>${f1(x.pts)}</b></span></div>`;
+    const marginRow = (x) => `<div class="lrow"><span class="lname">${nameU(x.winner.user)} ${f1(x.winner.pts)}, ${nameU(x.loser.user)} ${f1(x.loser.pts)} <span class="meta"><span>${esc(x.season)} wk ${x.week}${x.kind === "playoff" ? ", playoffs" : ""}</span></span></span><span class="val"><b>${f1(x.margin)}</b><small>margin</small></span></div>`;
+    const me = M.find((m) => m.user_id === meU);
+    return `
+      <h2>All-time records<span class="count">${R.games} games</span></h2>
+      ${sortableTable("rec-all", allCols, M, { key: "pct", dir: -1 }, (m) => (m.roster_id === state.team ? "me" : ""))}
+      <p class="note">Regular season and playoff games since ${esc(R.seasons[0])}. Playoffs count the winners bracket only: no 3rd or 5th-place games, no consolation bracket. Managers are followed by their Sleeper account, so renamed teams keep their history.</p>
+      <h2>By part of the season</h2>
+      ${sortableTable("rec-parts", partCols, M, { key: "team", dir: 1 }, (m) => (m.roster_id === state.team ? "me" : ""))}
+      <h2>Season by season</h2>
+      ${sortableTable("rec-seasons", seasonCols, M, { key: "team", dir: 1 }, (m) => (m.roster_id === state.team ? "me" : ""))}
+      <h2>Head-to-head</h2>
+      ${grid}
+      <p class="note">Each row is that team's record against the team in the column.</p>
+      <h2>Matchup history</h2>
+      ${teamPicker("records-pick")}
+      ${me ? `<p class="note">${label(me)}: best game ${f1(me.best.pf)} (${esc(me.best.season)} wk ${me.best.week}), worst ${f1(me.worst.pf)} (${esc(me.worst.season)} wk ${me.worst.week}).</p>` : ""}
+      <div class="group">${history || `<div class="empty">No games yet.</div>`}</div>
+      <h2>League records</h2>
+      <div class="cols">
+        <div><h3>Highest scores</h3><div class="group">${(N.high || []).map(scoreRow).join("")}</div></div>
+        <div><h3>Lowest scores</h3><div class="group">${(N.low || []).map(scoreRow).join("")}</div></div>
+        <div><h3>Biggest wins</h3><div class="group">${(N.blowouts || []).map(marginRow).join("")}</div></div>
+        <div><h3>Closest games</h3><div class="group">${(N.closest || []).map(marginRow).join("")}</div></div>
+      </div>`;
+  }
   function renderHistory() {
     const cols = [
       { key: "season", label: "Season", value: (s) => Number(s.season), html: (s) => esc(s.season) },
@@ -1525,7 +1601,7 @@
     values: "M5 19V11M12 19V5M19 19v-6",
   };
   const SECTIONS = [
-    { key: "league", label: "League", tabs: [["league", "Standings"], ["history", "Champions"]] },
+    { key: "league", label: "League", tabs: [["league", "Standings"], ["records", "Records"], ["history", "Champions"]] },
     { key: "week", label: "Week", tabs: [["week", "Lineup"], ["matchups", "Matchups"], ["waivers", "Waivers"], ["schedule", "Schedule"]] },
     { key: "team", label: "Team", tabs: [["team", "Roster"], ["plan", "Plan"]] },
     { key: "trade", label: "Trade", tabs: [["trade", "Trade lab"], ["trades", "Past trades"], ["owners", "Managers"]] },
@@ -1548,8 +1624,8 @@
     return `<nav class="subnav" aria-label="${esc(sec.label)}">${tabs.map(([k, l]) =>
       `<a href="#${k}" class="${k === key ? "on" : ""}" ${k === key ? 'aria-current="page"' : ""}>${l}</a>`).join("")}</nav>`;
   }
-  const TABS = { league: renderLeague, week: () => renderWeek("lineup"), matchups: () => renderWeek("matchups"), waivers: () => renderWeek("waivers"), schedule: renderSchedule, team: renderTeam, values: renderValues, picks: renderPicks, plan: renderPlan, trade: renderTrade, trades: renderPastTrades, owners: renderOwners, activity: renderActivity, tracker: renderTracker, history: renderHistory };
-  const TITLES = { league: "Standings", week: "Lineup", matchups: "Matchups", waivers: "Waivers", schedule: "Schedule", team: "Roster", values: "Player values", picks: "Draft picks", plan: "Plan", trade: "Trade", trades: "Past trades", owners: "Managers", activity: "Moves", tracker: "Player tracker", history: "Champions" };
+  const TABS = { league: renderLeague, week: () => renderWeek("lineup"), matchups: () => renderWeek("matchups"), waivers: () => renderWeek("waivers"), schedule: renderSchedule, team: renderTeam, values: renderValues, picks: renderPicks, plan: renderPlan, trade: renderTrade, trades: renderPastTrades, owners: renderOwners, activity: renderActivity, tracker: renderTracker, history: renderHistory, records: renderRecords };
+  const TITLES = { league: "Standings", week: "Lineup", matchups: "Matchups", waivers: "Waivers", schedule: "Schedule", team: "Roster", values: "Player values", picks: "Draft picks", plan: "Plan", trade: "Trade", trades: "Past trades", owners: "Managers", activity: "Moves", tracker: "Player tracker", history: "Champions", records: "Records" };
   const FIRST_DIR = { rank: 1, team: 1, age: 1, champ: 1 };   // first tap: ascending for these, descending otherwise
   function route(keepScroll = false) {
     const y = window.scrollY;
@@ -1672,7 +1748,7 @@
         rerender(); break;
       case "trade-b":
         state.partner = num; state.get.clear(); rerender(); break;
-      case "team-pick": setTeam(num); rerender(); break;
+      case "team-pick": case "records-pick": setTeam(num); rerender(); break;
       case "pick-team": state.pickTeam = t.value; rerender(); break;
       case "pick-sort": state.pickSort = t.value; rerender(); break;
       case "hist-team": state.histTeam = t.value; state.histWith = "all"; rerender(); break;

@@ -282,6 +282,8 @@ def run(store: Store, site_dir: Path) -> dict[str, int]:
     from . import tracker
     _write(out, "player_moves.json", tracker.build(store, name_of))   # the player tracker
     _write(out, "history.json", history)
+    from . import records
+    _write(out, "records.json", records.build(store))   # all-time records and head-to-head
 
     # ---- values list ----------------------------------------------------------
     info = {
