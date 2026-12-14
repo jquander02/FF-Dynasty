@@ -3,7 +3,8 @@
 Draft order rule: two candidates are checked against the league's last rookie draft and
 the better one is used: worst record picks first, or non-playoff teams by reverse record
 then playoff teams by playoff finish (champion picks last). The refresh summary reports
-how many slots each explains, so a lottery or custom order shows up.
+how many slots each explains, so a lottery or custom order shows up. From the 2028 draft the
+league's own rule applies (MAX_PF_FROM): non-playoff teams by lowest regular-season max PF.
 
 Odds:
   next draft      Monte Carlo of the rest of this regular season on Sleeper's schedule.
@@ -36,6 +37,22 @@ from .store import Store
 
 log = logging.getLogger(__name__)
 SIMS = 10000
+
+# League rule (owner, Dec 13, 2026): from the 2028 rookie draft, teams that miss the playoffs pick in
+# order of lowest regular-season max PF (Sleeper's potential points); playoff teams as before.
+MAX_PF_FROM = 2028
+# Future seasons under that rule: points (max PF) = strength + noise, record = points + more noise.
+# Fitted Dec 13, 2026 on crawled leagues (actual points for standing in for max PF): k = 2.0 and 2.0
+# times the spread of strengths gave stated top-3 odds that matched what happened one and two
+# seasons out (13%->13%, 29%->29%, 48%->48%, 65%->65%).
+MAX_PF_NOISE = (2.0, 2.0)
+MAX_PF_REG_SCHEMA = """CREATE TABLE IF NOT EXISTS max_pf_reg (league_id TEXT, roster_id INTEGER, max_pf REAL,
+    PRIMARY KEY (league_id, roster_id))"""
+
+
+def rule_for(draft_season, rule: str) -> str:
+    """The draft-order rule that applies to a draft: max PF from MAX_PF_FROM, else the detected rule."""
+    return "max_pf" if int(draft_season) >= MAX_PF_FROM else rule
 TIERS = ("Early", "Mid", "Late")
 
 
@@ -133,8 +150,9 @@ def simulate_season(teams: dict, schedule: dict, weeks: list[int], sd: float, pl
                     playoff_weeks: list | None = None, decided: dict | None = None,
                     seeds: list | None = None) -> dict:
     """teams: rid -> {wins, ties, pf, mean}. schedule: week -> [(a, b), ...].
-    rule: 'reverse_standings' (worst record picks 1st) or 'playoff_finish' (non-playoff teams by
-    reverse record, then playoff teams by finish, champion last).
+    rule: 'reverse_standings' (worst record picks 1st), 'playoff_finish' (non-playoff teams by
+    reverse record, then playoff teams by finish, champion last) or 'max_pf' (non-playoff teams by
+    lowest max PF, then playoff teams by finish; teams[rid]['max_pf'] is the total so far).
     fixed: week -> {rid: (mean, sd)} for a week already projected lineup by lineup (this week).
     scores: rid -> {week: array of simulated scores, one per sim} from the player-by-player
     simulation (dynasty/playersim.py); used for those weeks and the playoff rounds (playoff_weeks).
@@ -147,11 +165,14 @@ def simulate_season(teams: dict, schedule: dict, weeks: list[int], sd: float, pl
     n = len(rids)
     out = {rid: {"slots": [0] * (n + 1), "playoffs": 0, "titles": 0, "byes": 0, "wins": 0.0} for rid in rids}
     byes = {6: 2}.get(playoff_teams, 0)     # first-round byes (6-team bracket: seeds 1 and 2)
+    ratio = {r: (teams[r]["max_pf"] / teams[r]["pf"]) if teams[r].get("max_pf") and teams[r]["pf"] else 1.12
+             for r in rids}
     if scores:
         sims = min(len(next(iter(wk.values()))) for wk in scores.values() if wk) if any(scores.values()) else sims
     for it in range(sims):
         wins = {rid: teams[rid]["wins"] + 0.5 * teams[rid]["ties"] for rid in rids}
         pf = {rid: teams[rid]["pf"] for rid in rids}
+        mp = {rid: teams[rid].get("max_pf") or teams[rid]["pf"] for rid in rids}
         for w in weeks:
             pairs = schedule.get(w)
             if not pairs:
@@ -171,6 +192,8 @@ def simulate_season(teams: dict, schedule: dict, weeks: list[int], sd: float, pl
                         sb = float(scores[b][w][it])
                 pf[a] += sa
                 pf[b] += sb
+                mp[a] += sa * ratio[a]           # max PF grows a little faster than points scored
+                mp[b] += sb * ratio[b]
                 if sa > sb:
                     wins[a] += 1
                 elif sb > sa:
@@ -193,7 +216,9 @@ def simulate_season(teams: dict, schedule: dict, weeks: list[int], sd: float, pl
             out[places[0]]["titles"] += 1
         else:
             places = standing
-        if rule == "playoff_finish" and 0 < playoff_teams < n:
+        if rule == "max_pf" and 0 < playoff_teams < n:
+            order = places + sorted(standing[playoff_teams:], key=lambda r: -mp[r])   # lowest max PF last = 1st pick
+        elif rule == "playoff_finish" and 0 < playoff_teams < n:
             order = places + standing[playoff_teams:]
         else:
             order = standing
@@ -236,7 +261,17 @@ def draft_order_now(store: Store, league_id: str, season: str, n: int, rule: str
     worst_first = [r["roster_id"] for r in sorted(rows, key=lambda r: ((r["wins"] or 0) + 0.5 * (r["ties"] or 0),
                                                                       r["fpts"] or 0))]
     places = bracket_places(store, plid)
-    if rule == "playoff_finish" and places and pt:
+    if rule == "max_pf" and pt:
+        reg = {}
+        if _has(store, "max_pf_reg"):
+            reg = {r["roster_id"]: r["max_pf"] for r in store.query(
+                "SELECT roster_id, max_pf FROM max_pf_reg WHERE league_id=?", (plid,))}
+        mp = {r["roster_id"]: reg.get(r["roster_id"]) or (r["max_pf"] or 0) for r in store.query(
+            "SELECT roster_id, max_pf FROM roster WHERE league_id=?", (plid,))}
+        playoff = set(worst_first[n - pt:])
+        order = sorted((r for r in worst_first if r not in playoff), key=lambda r: mp.get(r, 0))
+        order += sorted(playoff, key=lambda r: -places.get(r, pt)) if places else [r for r in worst_first if r in playoff]
+    elif rule == "playoff_finish" and places and pt:
         playoff = set(worst_first[n - pt:])
         order = [r for r in worst_first if r not in playoff]
         order += sorted(playoff, key=lambda r: -places.get(r, pt))
@@ -278,15 +313,26 @@ def played_playoff_games(store: Store, league_id: str, po_start: int) -> dict:
     return out
 
 
-def strength_slots(strength: dict, noise: float, sims: int = SIMS, seed: int = 11) -> dict:
-    """Slot odds for a future season from projected strength plus noise (weakest picks 1st)."""
+def strength_slots(strength: dict, noise: float, sims: int = SIMS, seed: int = 11,
+                   rule: str | None = None, playoff_teams: int = 0, luck: float | None = None) -> dict:
+    """Slot odds for a future season from projected strength plus noise (weakest picks 1st).
+    rule 'max_pf': noise is the noise on a season's points (max PF) and luck the extra noise on the
+    record; the top playoff_teams by record are playoff teams, the rest pick 1st, 2nd... by lowest points."""
     rng = random.Random(seed)
     rids = list(strength)
     n = len(rids)
     out = {rid: [0] * (n + 1) for rid in rids}
+    by_pf = rule == "max_pf" and 0 < playoff_teams < n
     for _ in range(sims):
         draw = {r: strength[r] + rng.gauss(0, noise) for r in rids}
-        for i, rid in enumerate(sorted(rids, key=lambda r: draw[r])):
+        if by_pf:
+            rec = {r: draw[r] + rng.gauss(0, luck if luck is not None else noise) for r in rids}
+            by_rec = sorted(rids, key=lambda r: rec[r])
+            out_ = sorted(by_rec[: n - playoff_teams], key=lambda r: draw[r])
+            order = out_ + by_rec[n - playoff_teams:]
+        else:
+            order = sorted(rids, key=lambda r: draw[r])
+        for i, rid in enumerate(order):
             out[rid][i + 1] += 1
     return out
 
@@ -477,7 +523,8 @@ def build(store: Store, weights: dict | None = None) -> dict:
         proj = (tw.get(rid, {}).get("strength_now") or 0.0) + kdef
         wgt = played / (played + 6.0)
         mean = wgt * actual + (1 - wgt) * proj if actual is not None else proj
-        teams[rid] = {"wins": r["wins"] or 0, "ties": r["ties"] or 0, "pf": r["fpts"] or 0.0, "mean": mean}
+        teams[rid] = {"wins": r["wins"] or 0, "ties": r["ties"] or 0, "pf": r["fpts"] or 0.0, "mean": mean,
+                      "max_pf": r["max_pf"] or 0.0}
 
     schedule = defaultdict(list)
     seen = set()
@@ -519,7 +566,10 @@ def build(store: Store, weights: dict | None = None) -> dict:
     if st.get("playoff_round_type"):
         log.warning("playoff rounds longer than a week (playoff_round_type %s): the simulation plays "
                     "one week per round", st.get("playoff_round_type"))
-    sim = simulate_season(teams, schedule, weeks, sd, playoff_teams, rule=rule, fixed=fixed,
+    if scored < po_start:       # regular season still on: keep its max PF (Sleeper's grows through the playoffs)
+        store.conn.execute(MAX_PF_REG_SCHEMA)
+        store.upsert("max_pf_reg", [{"league_id": lid, "roster_id": rid, "max_pf": t["max_pf"]} for rid, t in teams.items()])
+    sim = simulate_season(teams, schedule, weeks, sd, playoff_teams, rule=rule_for(season + 1, rule), fixed=fixed,
                           scores=scores, playoff_weeks=po_weeks, decided=decided, seeds=seeds) if teams else {}
 
     sims = sum(sim[next(iter(sim))]["slots"]) if sim else 1
@@ -537,7 +587,7 @@ def build(store: Store, weights: dict | None = None) -> dict:
     seasons = sorted({r["season"] for r in owned})
     odds: dict[str, dict[int, list[float]]] = {}
     for i, yr in enumerate(seasons):
-        known = draft_order_now(store, lid, yr, n, rule) if int(yr) == season else None
+        known = draft_order_now(store, lid, yr, n, rule_for(yr, rule)) if int(yr) == season else None
         if known:
             # this year's draft: the order is set (by Sleeper, or by last season's final results)
             odds[yr] = {rid: [1.0 if k == known.get(rid) else 0.0 for k in range(n + 1)] for rid in rosters}
@@ -547,8 +597,11 @@ def build(store: Store, weights: dict | None = None) -> dict:
             key = "strength_next" if int(yr) == season + 2 else "strength_later"
             strength = {rid: (t.get(key) or 0.0) for rid, t in tw.items()}
             spread = statistics.pstdev(strength.values()) if len(strength) > 1 else 1.0
-            noise = max(1.0, spread * FUTURE_NOISE)
-            ss = strength_slots(strength, noise)
+            if rule_for(yr, rule) == "max_pf":
+                ss = strength_slots(strength, max(1.0, spread * MAX_PF_NOISE[0]), rule="max_pf",
+                                    playoff_teams=playoff_teams, luck=max(1.0, spread * MAX_PF_NOISE[1]))
+            else:
+                ss = strength_slots(strength, max(1.0, spread * FUTURE_NOISE))
             tot = sum(next(iter(ss.values()))) or 1
             odds[yr] = {rid: [c / tot for c in s] for rid, s in ss.items()}
 
