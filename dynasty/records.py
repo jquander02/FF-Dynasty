@@ -33,11 +33,15 @@ def _rec() -> dict:
     return {"w": 0, "l": 0, "t": 0, "pf": 0.0, "pa": 0.0, "g": 0}
 
 
-def _add(r: dict, pf: float, pa: float) -> None:
+def _add(r: dict, pf: float, pa: float, won: bool | None = None) -> None:
     r["g"] += 1
     r["pf"] += pf
     r["pa"] += pa
-    if pf > pa:
+    if won is True:
+        r["w"] += 1
+    elif won is False:
+        r["l"] += 1
+    elif pf > pa:
         r["w"] += 1
     elif pf < pa:
         r["l"] += 1
@@ -61,8 +65,12 @@ def games(store: Store) -> list[dict]:
             "SELECT roster_id, owner_id FROM roster WHERE league_id=?", (lid,))}
         if lg["status"] == "complete":
             last = 99
-        elif str(state.get("season")) == season and state.get("season_type") in ("regular", "post"):
+        elif str(state.get("season")) == season and state.get("season_type") == "post":
+            last = 99
+        elif str(state.get("season")) == season and state.get("season_type") == "regular":
             last = (state.get("week") or 1) - 1        # weeks before the current one are over
+        elif state.get("season") and str(state.get("season")) > season:
+            last = 99
         else:
             last = 0
         pts = defaultdict(dict)
@@ -120,16 +128,15 @@ def build(store: Store) -> dict:
             if g["kind"] == "playoff" and g.get("winner"):
                 # a bracket game decided by Sleeper's tiebreak still counts the way Sleeper decided it
                 won = g["winner"] == me
-                r_pf, r_pa = (pf, pa) if (pf != pa) else ((pf + 0.01, pa) if won else (pf, pa + 0.01))
             else:
-                r_pf, r_pa = pf, pa
-            _add(m["all"], r_pf, r_pa)
-            _add(m[g["kind"]], r_pf, r_pa)
-            _add(m["seasons"][g["season"]], r_pf, r_pa)
+                won = None
+            _add(m["all"], pf, pa, won)
+            _add(m[g["kind"]], pf, pa, won)
+            _add(m["seasons"][g["season"]], pf, pa, won)
             if g["kind"] == "regular":
                 for name, lo, hi in parts:
                     if lo <= g["week"] <= hi:
-                        _add(m["parts"][name], r_pf, r_pa)
+                        _add(m["parts"][name], pf, pa)
             else:
                 m["playoff_seasons"].add(g["season"])
                 if g.get("title_game") and g["winner"] == me:
@@ -140,7 +147,7 @@ def build(store: Store) -> dict:
             if m["worst"] is None or pf < m["worst"]["pf"]:
                 m["worst"] = {**game, "opp": opp}
             h = H[me][opp]
-            _add(h["rec"], r_pf, r_pa)
+            _add(h["rec"], pf, pa, won)
             h["games"].append(game)
 
     managers = []

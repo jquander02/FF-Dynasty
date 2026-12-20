@@ -25,6 +25,7 @@ from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
+from .nflcal import league_phase
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -113,18 +114,19 @@ def _age(row, today: date) -> float | None:
 
 def build(store: Store, implied: Implied | None = None) -> dict:
     implied = implied or Implied()
-    lg = store.query("SELECT season, roster_positions, last_scored_leg, playoff_week_start "
-                     "FROM league_season WHERE is_current=1")[0]
+    lg = store.query("SELECT season, status, total_rosters, roster_positions, last_scored_leg, "
+                     "playoff_week_start, playoff_teams FROM league_season WHERE is_current=1")[0]
     season = int(lg["season"])
+    n_teams = int(lg["total_rosters"] or TEAMS)
     roster_positions = json.loads(lg["roster_positions"] or "[]")
     st = store.query("SELECT body FROM raw_snapshot WHERE endpoint='state/nfl'")
     state = json.loads(st[0]["body"]) if st else {}
-    stype = state.get("season_type")
-    in_season = str(state.get("season")) == str(season) and stype in ("regular", "post")
+    lp = league_phase(lg, state)
+    in_season = lp["in_season"]
     today = date.today()
     phase = "in" if today.month in (9, 10, 11, 12, 1) else "off"
-    week = int(state.get("week") or 0)
-    last_week = int(lg["playoff_week_start"] or 15) + 2
+    week = lp["week"]
+    last_week = lp["last_playoff_week"]
     remaining = max(0, last_week - max(week, (lg["last_scored_leg"] or 0) + 1) + 1) if in_season else 0
 
     vd = store.query("SELECT MAX(snapshot_date) d FROM player_value")[0]["d"] \
@@ -185,7 +187,7 @@ def build(store: Store, implied: Implied | None = None) -> dict:
                      "talent_ppg": round(y1, 2), "ros_source": src})
 
     repl, _ = replacement_levels({r["player_id"]: (r["position"], r["ppg_y1"]) for r in rows},
-                                 roster_positions, TEAMS, REPLACEMENT_DEPTH)
+                                 roster_positions, n_teams, REPLACEMENT_DEPTH)
     now_games = remaining if in_season else SEASON_GAMES
     for r in rows:
         rp = repl.get(r["position"], 0.0)

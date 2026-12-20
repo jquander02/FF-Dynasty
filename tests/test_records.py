@@ -55,6 +55,7 @@ class RecordsTest(unittest.TestCase):
         self.m = {x["user_id"]: x for x in self.r["managers"]}
 
     def tearDown(self):
+        self.s.close()
         self.tmp.cleanup()
 
     def test_games(self):
@@ -94,6 +95,24 @@ class RecordsTest(unittest.TestCase):
         self.assertEqual(n["high"][0]["pts"], 141)
         self.assertEqual(n["blowouts"][0]["margin"], 70)
         self.assertEqual(n["closest"][0]["margin"], 0)
+
+    def test_nfl_postseason_keeps_full_season(self):
+        # During NFL Wild Card week (season_type='post', week=1), the entire 2026 season counts
+        self.s.upsert("raw_snapshot", [{"endpoint": "state/nfl", "body": json.dumps({"season": "2026", "week": 1, "season_type": "post"})}])
+        self.s.commit()
+        g = records.games(self.s)
+        self.assertEqual(sum(x["season"] == "2026" for x in g), 5)
+
+    def test_playoff_tiebreak_does_not_inflate_points(self):
+        # Playoff game tied in points decided by Sleeper's tiebreak must not add 0.01 to pf/pa
+        self.s.upsert("matchup", [{"league_id": "L25", "week": 4, "roster_id": 1, "matchup_id": None, "points": 100.0},
+                                  {"league_id": "L25", "week": 4, "roster_id": 3, "matchup_id": None, "points": 100.0}])
+        self.s.commit()
+        r = records.build(self.s)
+        a = {x["user_id"]: x for x in r["managers"]}["a"]
+        self.assertEqual(a["playoff"]["w"], 1)
+        self.assertEqual(a["playoff"]["pf"], 240.0)
+        self.assertEqual(a["playoff"]["pa"], 241.0)
 
 
 if __name__ == "__main__":
