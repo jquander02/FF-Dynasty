@@ -41,6 +41,7 @@ from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
 
+from .nflcal import league_phase
 from .projections import FLEX_ELIGIBLE, POSITIONS
 from .store import Store
 from .teams import OUT_STATUSES
@@ -139,13 +140,15 @@ def _eligible(slot: dict, pos: str) -> bool:
     return slot["type"] == pos or pos in FLEX_ELIGIBLE.get(slot["type"], ())
 
 
-def base_season(league_season: int, status: str | None, state: dict) -> tuple[int, bool]:
+def base_season(league_season: int, status: str | None, state: dict,
+                playoff_week_start: int | None = None, playoff_teams: int | None = None) -> tuple[int, bool]:
     """(the season the projections' "this season" refers to, whether it's being played now).
     From the end of the fantasy season until the league renews, projections are for the coming season."""
-    in_season = str(state.get("season")) == str(league_season) and state.get("season_type") in ("regular", "post")
-    if in_season:
+    lp = league_phase({"season": league_season, "status": status,
+                       "playoff_week_start": playoff_week_start, "playoff_teams": playoff_teams}, state)
+    if lp["in_season"]:
         return league_season, True
-    return league_season + (1 if status == "complete" else 0), False
+    return league_season + (1 if lp["season_over"] else 0), False
 
 
 class League:
@@ -161,8 +164,10 @@ class League:
         self.deadline = lg["trade_deadline"]
         st = store.query("SELECT body FROM raw_snapshot WHERE endpoint='state/nfl'")
         state = json.loads(st[0]["body"]) if st and st[0]["body"] else {}
-        self.week = state.get("week") or 0
-        self.season, self.in_season = base_season(self.league_season, lg["status"], state)
+        self.season, self.in_season = base_season(
+            self.league_season, lg["status"], state, lg["playoff_week_start"], lg["playoff_teams"]
+        )
+        self.week = (state.get("week") or 0) if self.in_season else 0
         self.weeks_to_deadline = (max(0, (self.deadline or 0) - self.week + 1)
                                   if self.deadline and self.in_season else None)
         self.today = today or date.today()

@@ -148,5 +148,123 @@ class SecondAuditTest(unittest.TestCase):
             os.remove(path)
 
 
+class ThirdAuditTest(unittest.TestCase):
+    def test_league_phase_and_postseason(self):
+        from dynasty import nflcal, planner
+        lg = {"season": "2026", "status": "in_season", "playoff_week_start": 15, "playoff_teams": 6}
+        # In-season regular week 15
+        p = nflcal.league_phase(lg, {"season": "2026", "season_type": "regular", "week": 15})
+        self.assertTrue(p["in_season"])
+        self.assertFalse(p["season_over"])
+        # NFL Wild Card round (season_type='post', week=1): fantasy season is over
+        p = nflcal.league_phase(lg, {"season": "2026", "season_type": "post", "week": 1})
+        self.assertFalse(p["in_season"])
+        self.assertTrue(p["season_over"])
+        self.assertEqual(planner.base_season(2026, "in_season", {"season": "2026", "season_type": "post", "week": 1}), (2027, False))
+        # Week 18 (after Week 17 fantasy final): fantasy season is over
+        p = nflcal.league_phase(lg, {"season": "2026", "season_type": "regular", "week": 18})
+        self.assertFalse(p["in_season"])
+        self.assertTrue(p["season_over"])
+
+    def test_stale_fc_does_not_rewrite_history(self):
+        fd, path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        s = Store(path)
+        try:
+            s.conn.executescript(market.SCHEMA)
+            s.conn.executescript(values.SCHEMA)
+            # Stale FantasyCalc (>21 days old) + fresh DynastyProcess
+            today = time.strftime("%Y-%m-%d", time.gmtime())
+            s.upsert("market_value", [
+                {"snapshot_date": "2025-01-01", "source": "fantasycalc", "key": "a", "player_id": "a",
+                 "name": "A", "position": "WR", "value": 8000.0, "overall_rank": 1, "position_rank": 1, "extra": "{}"},
+                {"snapshot_date": today, "source": "dynastyprocess", "key": "a", "player_id": "a",
+                 "name": "A", "position": "WR", "value": 4000.0, "overall_rank": 1, "position_rank": 1,
+                 "extra": json.dumps({"scrape_date": today})},
+            ])
+            s.upsert("player_value", [
+                {"snapshot_date": "2025-01-01", "player_id": "a", "position": "WR", "value": 8000.0,
+                 "overall_rank": 1, "position_rank": 1, "model_scaled": None, "fc_value": 8000.0,
+                 "dp_scaled": 4000.0, "model_raw": None},
+            ])
+            s.commit()
+            out = values.build(s)
+            self.assertIn("fantasycalc", out["stale_sources"])
+            self.assertIsNone(out["history_rebased"])
+            hist = s.query("SELECT value FROM player_value WHERE snapshot_date='2025-01-01' AND player_id='a'")[0]["value"]
+            self.assertEqual(hist, 8000.0)
+        finally:
+            s.close()
+            os.remove(path)
+
+    def test_teams_multiple_injured_same_slot_no_overcount(self):
+        from dynasty import teams
+        fd, path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        s = Store(path)
+        try:
+            s.upsert("league_season", [{"league_id": "L", "season": "2026", "is_current": 1,
+                                        "roster_positions": json.dumps(["RB", "BN", "BN"])}])
+            s.upsert("player", [
+                {"player_id": "rb1", "position": "RB", "injury_status": "Out"},
+                {"player_id": "rb2", "position": "RB", "injury_status": "Out"},
+                {"player_id": "rb3", "position": "RB", "injury_status": None},
+            ])
+            s.write_frame("player_projection", [
+                {"player_id": "rb1", "position": "RB", "age": 24, "ppg_ros": 18.0, "ppg_y1": 18.0, "ppg_y2": 17.0},
+                {"player_id": "rb2", "position": "RB", "age": 25, "ppg_ros": 17.0, "ppg_y1": 17.0, "ppg_y2": 16.0},
+                {"player_id": "rb3", "position": "RB", "age": 26, "ppg_ros": 8.0, "ppg_y1": 8.0, "ppg_y2": 7.0},
+            ])
+            s.upsert("roster_snapshot", [
+                {"snapshot_date": "2026-10-01", "league_id": "L", "roster_id": 1, "player_id": p, "slot": "bench"}
+                for p in ("rb1", "rb2", "rb3")
+            ])
+            s.commit()
+            out = teams.build(s)
+            # With 1 RB slot, expected PPG can never exceed the best RB (18.0); exact = 15.73 -> 15.7
+            self.assertLessEqual(out[0]["strength_now"], 18.0)
+            self.assertAlmostEqual(out[0]["strength_now"], 15.7, places=1)
+        finally:
+            s.close()
+            os.remove(path)
+
+    def test_market_checks_http_status(self):
+        fd, path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        s = Store(path)
+        try:
+            class BadResp:
+                text = "<html>503</html>"
+                def raise_for_status(self):
+                    raise RuntimeError("503 Service Unavailable")
+                def json(self):
+                    return []
+            res = market.run(s, fetch=lambda url, params=None: BadResp())
+            self.assertEqual(res, {"fantasycalc": -1, "dynastyprocess": -1})
+        finally:
+            s.close()
+            os.remove(path)
+
+    def test_sleeper_retries_invalid_json(self):
+        class FakeResp:
+            def __init__(self, ok):
+                self.status_code = 200
+                self.content = b"{}" if ok else b"<html>bad</html>"
+                self._ok = ok
+            def json(self):
+                if not self._ok:
+                    raise ValueError("bad json")
+                return {"ok": True}
+        calls = {"n": 0}
+        class FakeSess:
+            headers = {}
+            def get(self, url, timeout=30):
+                calls["n"] += 1
+                return FakeResp(calls["n"] >= 2)
+        c = SleeperClient(session=FakeSess(), min_interval=0.0, retries=2)
+        self.assertEqual(c.get("state/nfl", ttl=0), {"ok": True})
+        self.assertEqual(calls["n"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

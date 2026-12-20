@@ -248,12 +248,15 @@ def run(store: Store, site_dir: Path) -> dict[str, int]:
              "transactions": n_txn, "trades": n_trades}
         )
 
+    from .nflcal import league_phase
+    lp = league_phase(lg, state)
     meta = {
         "league": lg["name"],
         "league_id": lid,
         "season": lg["season"],
-        "week": state.get("week"),
-        "season_type": state.get("season_type"),
+        "week": lp["week"] or None,
+        "season_type": "off" if lp["season_over"] else state.get("season_type"),
+        "in_season": lp["in_season"],
         "refreshed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "my_roster_id": my_roster,
         "settings": {
