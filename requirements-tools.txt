@@ -1,4 +1,0 @@
-# Optional offline research / annual refit tools (tools/fit_implied_ppg.py).
-# Runtime refreshes do not need these packages.
-pandas>=2.0
-scikit-learn>=1.4
