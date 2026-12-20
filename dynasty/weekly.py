@@ -481,8 +481,8 @@ def build(store: Store, now: datetime | None = None) -> dict:
     week = int(state.get("week") or 0)
     playoff_weeks = _playoff_weeks(lg)
     last_reg = playoff_weeks[0] - 1
-    in_season = (str(state.get("season")) == str(season) and state.get("season_type") in ("regular", "post")
-                 and 1 <= week <= playoff_weeks[-1])
+    in_season = (str(state.get("season")) == str(season) and state.get("season_type") == "regular"
+                 and lg["status"] != "complete" and 1 <= week <= playoff_weeks[-1])
     if not in_season:
         store.snapshot("weekly", {"week": None})
         store.conn.execute("DROP TABLE IF EXISTS week_team")
