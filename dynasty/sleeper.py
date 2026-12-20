@@ -77,7 +77,15 @@ class SleeperClient:
                 continue
             self.calls += 1
             if resp.status_code == 200:
-                body = resp.json() if resp.content else None
+                try:
+                    body = resp.json() if resp.content else None
+                except ValueError as exc:
+                    if attempt == self.retries:
+                        raise SleeperError(f"{url}: invalid JSON: {exc}") from exc
+                    log.warning("Sleeper invalid JSON on %s, retrying in %.0fs", path, delay)
+                    time.sleep(delay)
+                    delay *= 2
+                    continue
                 self._write_cache(path, body, ttl)
                 return body
             if resp.status_code == 404:

@@ -130,6 +130,8 @@ def run(store: Store, teams: int = 12, ppr: float = 1.0, num_qbs: int = 1,
     try:
         resp = fetch(FANTASYCALC_URL, {"isDynasty": "true", "numQbs": num_qbs,
                                        "numTeams": teams, "ppr": ppr})
+        if hasattr(resp, "raise_for_status"):
+            resp.raise_for_status()
         counts["fantasycalc"] = _store(store, "fantasycalc", parse_fantasycalc(resp.json()))
     except Exception as exc:  # noqa: BLE001
         log.warning("FantasyCalc pull failed: %s", exc)
@@ -141,6 +143,8 @@ def run(store: Store, teams: int = 12, ppr: float = 1.0, num_qbs: int = 1,
     }
     try:
         resp = fetch(DYNASTYPROCESS_URL, None)
+        if hasattr(resp, "raise_for_status"):
+            resp.raise_for_status()
         counts["dynastyprocess"] = _store(store, "dynastyprocess", parse_dynastyprocess(resp.text, fp_map))
     except Exception as exc:  # noqa: BLE001
         log.warning("DynastyProcess pull failed: %s", exc)

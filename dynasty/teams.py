@@ -106,13 +106,25 @@ def build(store: Store) -> list[dict]:
                     hurt.append(((pid, p["position"], p["ppg_ros"]), share))
             nxt.append((pid, p["position"], p["ppg_y1"]))
             later.append((pid, p["position"], p["ppg_y2"]))
-        # an injured player either plays (at full strength) or doesn't: the expected lineup is the
-        # healthy one plus each injured player's chance of playing times what he'd add to it
+        # an injured player either plays (at full strength) or doesn't: compute the exact expected
+        # best lineup across subsets of injured players so two hurt players at the same slot don't
+        # double-count the same marginal gain (capped at top 6 hurt players by PPG)
         s_now, starters_now = best_lineup(now, roster_positions)
-        base_now = s_now
-        for entry, share in hurt:
-            with_him, _ = best_lineup(now + [entry], roster_positions)
-            s_now += share * (with_him - base_now)
+        if hurt:
+            hurt_top = sorted(hurt, key=lambda x: -(x[0][2] or 0.0))[:6]
+            exp_now = 0.0
+            for mask in range(1 << len(hurt_top)):
+                prob = 1.0
+                extra = []
+                for idx, (entry, share) in enumerate(hurt_top):
+                    if mask & (1 << idx):
+                        prob *= share
+                        extra.append(entry)
+                    else:
+                        prob *= 1.0 - share
+                val_m = s_now if not extra else best_lineup(now + extra, roster_positions)[0]
+                exp_now += prob * val_m
+            s_now = exp_now
         s_next, _ = best_lineup(nxt, roster_positions)
         s_later, _ = best_lineup(later, roster_positions)
         out.append({

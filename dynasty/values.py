@@ -54,6 +54,7 @@ FULL_LIST = 300   # a market source listing this many players counts as complete
 def build(store: Store, weights: dict | None = None) -> dict:
     w = dict(DEFAULT_WEIGHTS)
     w.update(weights or {})
+    cfg_w = dict(w)
     store.conn.executescript(SCHEMA)
     has_market = bool(store.query("SELECT 1 FROM sqlite_master WHERE name='market_value'"))
 
@@ -74,7 +75,7 @@ def build(store: Store, weights: dict | None = None) -> dict:
     import datetime as _dt
     import json as _json
     stale = {}
-    today_d = _dt.date.today()
+    today_d = _dt.datetime.now(_dt.timezone.utc).date()
     for src in ("fantasycalc", "dynastyprocess"):
         if not has_market:
             continue
@@ -156,7 +157,8 @@ def build(store: Store, weights: dict | None = None) -> dict:
             "model_raw": proj.get(pid, (None, None))[1],
         })
     _rank_and_write(store, rows, time.strftime("%Y-%m-%d", time.gmtime()))
-    rebased = rebase_history(store, w)
+    # Never rebase historical snapshots with staleness-zeroed weights from a temporary outage today
+    rebased = rebase_history(store, cfg_w) if not stale else 0
     return {
         "valued": len(rows),
         "with_model": len(model_scaled),
