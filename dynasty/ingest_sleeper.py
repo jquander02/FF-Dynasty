@@ -717,7 +717,14 @@ def run(
             continue
         finished = league.get("status") == "complete"
         ttl = FOREVER if finished else HOUR
-        live_week = int(state.get("leg") or state.get("week") or 0) if season == str(state.get("season")) else MAX_WEEK
+        if season == str(state.get("season")) and state.get("season_type") == "regular":
+            live_week = int(state.get("leg") or state.get("week") or 0)
+        elif season == str(state.get("season")) and state.get("season_type") == "post":
+            live_week = MAX_WEEK
+        elif season == str(state.get("season")):
+            live_week = int(state.get("leg") or state.get("week") or 0)
+        else:
+            live_week = MAX_WEEK
 
         def ttl_for(week: int, live_week=live_week, finished=finished):
             if finished or week < live_week - 1:
@@ -766,11 +773,11 @@ def run(
         res.add("players", ingest_players(store, client, ttl=HOUR))
 
     # Sleeper's projections for this week through the end of the playoffs (every run: news moves them)
-    if str(state.get("season")) == res.season and state.get("season_type") in ("regular", "post"):
+    if str(state.get("season")) == res.season and state.get("season_type") == "regular":
         wk = int(state.get("week") or 0)
         cur = store.query("SELECT playoff_week_start FROM league_season WHERE is_current=1")
         end = int((cur[0]["playoff_week_start"] if cur else None) or 15) + 2
-        if wk >= 1:
+        if 1 <= wk <= end:
             res.add("projections", ingest_projections(
                 store, client, res.season, range(wk, end + 1), lambda w, wk=wk: HOUR if w == wk else DAY))
 
