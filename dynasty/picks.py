@@ -566,7 +566,16 @@ def build(store: Store, weights: dict | None = None) -> dict:
     if st.get("playoff_round_type"):
         log.warning("playoff rounds longer than a week (playoff_round_type %s): the simulation plays "
                     "one week per round", st.get("playoff_round_type"))
-    if scored < po_start:       # regular season still on: keep its max PF (Sleeper's grows through the playoffs)
+    nfl_st = store.query("SELECT body FROM raw_snapshot WHERE endpoint='state/nfl'")
+    nfl_state = json.loads(nfl_st[0]["body"]) if nfl_st and nfl_st[0]["body"] else {}
+    live_week = (int(nfl_state.get("week") or 0)
+                 if str(nfl_state.get("season")) == str(season) and nfl_state.get("season_type") == "regular"
+                 else 0)
+    # Regular season still on: snapshot Sleeper's max PF before playoff games start (Sleeper's total
+    # grows through Week 15+, even while last_scored_leg is still 14 during Week 15 games).
+    reg_open = (scored < po_start and (not live_week or live_week < po_start)
+                and nfl_state.get("season_type") != "post" and lg["status"] != "complete")
+    if reg_open:
         store.conn.execute(MAX_PF_REG_SCHEMA)
         store.upsert("max_pf_reg", [{"league_id": lid, "roster_id": rid, "max_pf": t["max_pf"]} for rid, t in teams.items()])
     sim = simulate_season(teams, schedule, weeks, sd, playoff_teams, rule=rule_for(season + 1, rule), fixed=fixed,

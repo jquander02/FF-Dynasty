@@ -55,7 +55,31 @@ class MaxPfRuleTest(unittest.TestCase):
         s.commit()
         got = picks.draft_order_now(s, "L28", "2028", 4, "max_pf")
         self.assertEqual(got, {4: 1, 3: 2, 1: 3, 2: 4})
+        s.close()
         tmp.cleanup()
+
+    def test_week15_does_not_overwrite_max_pf_reg(self):
+        # During Week 15 playoff games, last_scored_leg is still 14 (< playoff_week_start 15),
+        # while Sleeper's live max_pf is already growing: max_pf_reg must stay frozen at Week 14.
+        tmp = tempfile.TemporaryDirectory()
+        s = Store(Path(tmp.name) / "t.db")
+        try:
+            s.upsert("league_season", [{"league_id": "L27", "season": "2027", "status": "in_season", "is_current": 1,
+                                        "total_rosters": 4, "playoff_teams": 2, "playoff_week_start": 15, "last_scored_leg": 14}])
+            s.upsert("roster", [{"league_id": "L27", "roster_id": r, "wins": 5, "losses": 9, "ties": 0, "fpts": 1200, "max_pf": 1999}
+                                for r in (1, 2, 3, 4)])
+            s.write_frame("team_window", [{"roster_id": r, "strength_now": 100.0, "strength_next": 100.0, "strength_later": 100.0,
+                                           "player_value": 1000} for r in (1, 2, 3, 4)])
+            s.conn.execute(picks.MAX_PF_REG_SCHEMA)
+            s.upsert("max_pf_reg", [{"league_id": "L27", "roster_id": r, "max_pf": 1400 + r * 10} for r in (1, 2, 3, 4)])
+            s.snapshot("state/nfl", {"season": "2027", "season_type": "regular", "week": 15})
+            s.commit()
+            picks.build(s)
+            saved = {r["roster_id"]: r["max_pf"] for r in s.query("SELECT roster_id, max_pf FROM max_pf_reg WHERE league_id='L27'")}
+            self.assertEqual(saved, {1: 1410, 2: 1420, 3: 1430, 4: 1440})
+        finally:
+            s.close()
+            tmp.cleanup()
 
 
 if __name__ == "__main__":
