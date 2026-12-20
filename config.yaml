@@ -9,8 +9,9 @@ nfl_seasons_back: 12
 # Pull every league-mate's other Sleeper leagues and drafts (for owner tendencies).
 owner_leagues: true
 
-# Optional nflverse datasets: nextgen, pfr_advstats, injuries, depth_charts (very large).
-nflverse_extras: [nextgen, pfr_advstats, injuries]
+# Optional nflverse datasets (off by default since the projection model was retired):
+# opportunity, combine, contracts, rankings, nextgen, pfr_advstats, injuries, depth_charts.
+nflverse_extras: []
 
 # Dynasty value blend (phase 2): leans on the projection model, uses market values too.
 value_weights: {model: 0.0, fantasycalc: 1.0, dynastyprocess: 0.0}   # market values; see dynasty/values.py

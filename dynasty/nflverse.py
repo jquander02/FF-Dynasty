@@ -31,14 +31,14 @@ def _datasets() -> list[Dataset]:
         # Core production
         Dataset("nfl_player_stats_week", lambda nfl, s: nfl.load_player_stats([s], summary_level="week")),
         Dataset("nfl_snap_counts", lambda nfl, s: nfl.load_snap_counts([s])),
-        Dataset("nfl_ff_opportunity", lambda nfl, s: nfl.load_ff_opportunity([s], stat_type="weekly")),
         Dataset("nfl_rosters", lambda nfl, s: nfl.load_rosters([s])),
         # Game times, byes and betting lines (weekly projections, lineup locks)
         Dataset("nfl_schedules", lambda nfl, s: nfl.load_schedules([s]), history=1),
-        # Prospect profile (longer history, small files)
+        # Prospect profile (used for draft capital / rookie lookups)
         Dataset("nfl_draft_picks", lambda nfl, s: nfl.load_draft_picks([s]), history=12),
-        Dataset("nfl_combine", lambda nfl, s: nfl.load_combine([s]), history=12),
-        # Extras (bigger or slower)
+        # Optional extras (off by default since the projection model was retired Nov 28, 2026)
+        Dataset("nfl_ff_opportunity", lambda nfl, s: nfl.load_ff_opportunity([s], stat_type="weekly"), extra="opportunity"),
+        Dataset("nfl_combine", lambda nfl, s: nfl.load_combine([s]), history=12, extra="combine"),
         Dataset("nfl_depth_charts", lambda nfl, s: nfl.load_depth_charts([s]), history=1, extra="depth_charts"),
         Dataset("nfl_injuries", lambda nfl, s: nfl.load_injuries([s]), history=1, extra="injuries"),
         Dataset("nfl_ngs_receiving", lambda nfl, s: nfl.load_nextgen_stats([s], stat_type="receiving"), history=5, extra="nextgen"),
@@ -49,8 +49,8 @@ def _datasets() -> list[Dataset]:
         Dataset("nfl_pfr_pass", lambda nfl, s: nfl.load_pfr_advstats([s], stat_type="pass", summary_level="season"), history=5, extra="pfr_advstats"),
         # Whole-table datasets (refreshed every run)
         Dataset("nfl_ff_playerids", lambda nfl, s: nfl.load_ff_playerids(), per_season=False),
-        Dataset("nfl_contracts", lambda nfl, s: nfl.load_contracts(), per_season=False),
-        Dataset("nfl_ff_rankings", lambda nfl, s: nfl.load_ff_rankings(type="draft"), per_season=False),
+        Dataset("nfl_contracts", lambda nfl, s: nfl.load_contracts(), per_season=False, extra="contracts"),
+        Dataset("nfl_ff_rankings", lambda nfl, s: nfl.load_ff_rankings(type="draft"), per_season=False, extra="rankings"),
     ]
 
 

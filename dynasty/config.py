@@ -22,10 +22,8 @@ class Config:
     nfl_seasons_back: int = 5
     # Pull every owner's other Sleeper leagues (cross-league tendencies).
     owner_leagues: bool = True
-    # Optional nflverse loaders that are large or slow; turn off if a run gets too long.
-    nflverse_extras: list[str] = field(
-        default_factory=lambda: ["nextgen", "pfr_advstats", "injuries"]
-    )
+    # Optional nflverse loaders; off by default to keep the database small and refreshes fast.
+    nflverse_extras: list[str] = field(default_factory=list)
     # Blend weights for dynasty value: projection model vs market sources.
     value_weights: dict = field(
         default_factory=lambda: {"model": 0.0, "fantasycalc": 1.0, "dynastyprocess": 0.0}
